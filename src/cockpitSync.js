@@ -92,6 +92,7 @@ export function initCockpitSync({ map, getStart, setStart }) {
     paint();
   });
   document.body.appendChild(btn);
+  if (sync.embedded) btn.style.display = "none";   // eingebettet: zentraler Schalter der Hülle
   paint();
 
   // Start: laufenden Kontext übernehmen (Zeit erst, wenn loadMeta den

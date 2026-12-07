@@ -1,6 +1,10 @@
 <!DOCTYPE html>
 <html lang="de">
 <head>
+  <!-- cockpit: als Panel eingebettet (?embed=1) – Titel/Fußzeilen ausblenden.
+       Das Folgen steuert dann der zentrale Schalter der Hülle. -->
+  <script>if (new URLSearchParams(location.search).has('embed')) document.documentElement.classList.add('embedded');</script>
+  <style>html.embedded #panelhead h1 { display: none !important; }</style>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Windtrajektorien — ICON-EU / ICON-D2 / ICON Global</title>
