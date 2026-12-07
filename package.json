@@ -10,6 +10,7 @@
     "test": "node test/integrator.test.mjs && node test/groundcheck.test.mjs && node test/diagnose.test.mjs",
     "test:live": "node test/live-smoke.mjs",
     "deploy": "bash scripts/deploy-hetzner.sh",
+    "deploy:cockpit": "bash scripts/deploy-cockpit.sh",
     "deploy:vps": "bash scripts/deploy-vps.sh"
   },
   "devDependencies": {

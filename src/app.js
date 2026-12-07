@@ -16,6 +16,7 @@ import * as cursorSync from "./cursorsync.js";
 import { initGeoman } from "./geoman.js";
 import { createTimeline } from "./timeline.js";
 import { createAirspaceOverlay } from "meteokit/airspace";
+import { initCockpitSync } from "./cockpitSync.js";
 
 // Konsolen-Monitor: ?debug=1 an der URL oder localStorage.trajDebug = "1".
 const DEBUG = new URLSearchParams(location.search).has("debug") ||
@@ -223,6 +224,9 @@ map.on("mouseout", () => { cursorReadout.hidden = true; });
 // klick-/hoverbar, auch wenn ein Geoman-Kreis über ihnen liegt.
 map.createPane("trajPane");
 map.getPane("trajPane").style.zIndex = 450;
+
+// Kontext-Sync mit cockpit.wetterheidi.de (null außerhalb davon), s. Dateiende
+let cockpit = null;
 
 const state = {
   start: null,
@@ -933,6 +937,7 @@ function setStart(lat, lon) {
   persist();
   fetchStartElevation();
   markStale();
+  cockpit?.startSet(lat, lon);
 }
 
 const geocode = initGeocode({ map, setStart, debounce, el });
@@ -2753,3 +2758,10 @@ function describeModuleLoadError(err) {
 }
 
 loadMeta();
+
+// Kontext-Sync mit den anderen Tools (nur unter cockpit.wetterheidi.de aktiv)
+cockpit = initCockpitSync({
+  map,
+  getStart: () => state.start,
+  setStart: (lat, lon) => setStart(lat, lon),
+});
