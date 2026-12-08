@@ -17,6 +17,10 @@ import { initGeoman } from "./geoman.js";
 import { createTimeline } from "./timeline.js";
 import { createAirspaceOverlay } from "meteokit/airspace";
 import { initCockpitSync } from "./cockpitSync.js";
+import { initThemeToggle } from "./themeToggle.js";
+
+// Tag/Nacht (meteokit/theme): eigener Schalter allein, Hülle eingebettet
+initThemeToggle(document.getElementById("themetoggle"));
 
 // Konsolen-Monitor: ?debug=1 an der URL oder localStorage.trajDebug = "1".
 const DEBUG = new URLSearchParams(location.search).has("debug") ||

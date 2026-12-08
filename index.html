@@ -1,10 +1,12 @@
 <!DOCTYPE html>
-<html lang="de">
+<html lang="de" data-wh-theme="light">
 <head>
   <!-- cockpit: als Panel eingebettet (?embed=1) – Titel/Fußzeilen ausblenden.
        Das Folgen steuert dann der zentrale Schalter der Hülle. -->
   <script>if (new URLSearchParams(location.search).has('embed')) document.documentElement.classList.add('embedded');</script>
   <style>html.embedded #panelhead h1 { display: none !important; }</style>
+  <!-- Tag/Nacht allein: gespeicherte Wahl früh setzen (Vorgabe Tag); s. src/themeToggle.js -->
+  <script>try { if (localStorage.getItem('trajectories-theme') === 'dark') document.documentElement.dataset.whTheme = 'dark'; } catch (e) {}</script>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Windtrajektorien — ICON-EU / ICON-D2 / ICON Global</title>
@@ -29,6 +31,7 @@
         <label id="expertlabel" title="Zeigt zusätzliche Einstellungen für den Vergleich von Berechnungsarten">
           <input type="checkbox" id="expertmode" />Experte
         </label>
+        <button id="themetoggle" class="theme-toggle" type="button" title="Nachtmodus">🌙</button>
         <button id="paneltoggle" title="Bedienfeld ein-/ausklappen" aria-expanded="true">▾</button>
       </div>
     </div>

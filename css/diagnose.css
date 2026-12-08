@@ -26,7 +26,7 @@ body.diag {
   letter-spacing: .06em;
   text-transform: uppercase;
   color: var(--diag-accent);
-  background: #fff;
+  background: var(--wh-surface, #fff);
   border-radius: 999px;
   padding: 1px 8px;
 }
@@ -106,9 +106,9 @@ body.diag.resizing #map { pointer-events: none; }
   font: inherit;
   font-size: 12.5px;
   padding: 3px 6px;
-  border: 1px solid #c9c8c2;
+  border: 1px solid var(--wh-border, #c9c8c2);
   border-radius: 5px;
-  background: #fff;
+  background: var(--wh-surface, #fff);
 }
 
 #flighthint { min-height: 1.2em; margin: -4px 0 4px; }
@@ -118,15 +118,15 @@ body.diag.resizing #map { pointer-events: none; }
 .model-row { display: flex; align-items: center; gap: 8px; cursor: pointer; padding: 2px 0; }
 .model-row .model-name { font-weight: 600; flex: none; }
 .model-row .model-note { margin-left: auto; text-align: right; }
-.model-row.off { color: #9c9b95; cursor: default; }
-.model-row.off .model-note { color: #b3261e; }
+.model-row.off { color: var(--wh-text-3, #9c9b95); cursor: default; }
+.model-row.off .model-note { color: var(--wh-bad, #b3261e); }
 .diag .chip { width: 22px; height: 4px; }
 .chip.dash { background: none !important; border-top: 4px dashed var(--c); height: 0; box-shadow: none; }
 
 /* Knöpfe in Petrol statt Blau. */
 .diag #run { background: var(--diag-accent); margin-top: 10px; }
 .diag #run:hover:not(:disabled) { background: var(--diag-accent-hover); }
-.diag #run:disabled { background: #9c9b95; }
+.diag #run:disabled { background: var(--wh-text-3, #9c9b95); }
 .diag #run.running { background: #8a2b22; }
 .diag #progressbar { background: var(--diag-accent); }
 .diag #download {
@@ -143,17 +143,17 @@ body.diag.resizing #map { pointer-events: none; }
 
 .diag-tablewrap { overflow-x: auto; }
 .diag-table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
-.diag-table th, .diag-table td { padding: 3px 3px; border-bottom: 1px solid #e4e3de; text-align: right; }
+.diag-table th, .diag-table td { padding: 3px 3px; border-bottom: 1px solid var(--wh-border, #e4e3de); text-align: right; }
 .diag-table th:first-child, .diag-table td:first-child { text-align: left; font-weight: 400; color: #3a3935; }
 .diag-table th { font-weight: 600; white-space: nowrap; }
 .diag-table td { white-space: nowrap; }
 .diag-table td:first-child { white-space: normal; }
 .diag-table th .chip { display: inline-block; vertical-align: middle; margin-right: 4px; }
-.diag-table tr.warn td { color: #8a5a00; }
+.diag-table tr.warn td { color: var(--wh-warn, #8a5a00); }
 
 #tslider { width: 100%; accent-color: var(--diag-accent); }
 #readout { min-height: 2.6em; line-height: 1.5; }
-#readout b { color: #0b0b0b; }
+#readout b { color: var(--wh-text, #0b0b0b); }
 
 /* Höhe folgt der Panelbreite: 400 px Panel -> ~150 px, breit gezogen mehr,
    gedeckelt, damit drei Diagramme noch zusammen auf den Schirm passen. */
@@ -165,7 +165,7 @@ body.diag.resizing #map { pointer-events: none; }
 
 /* Kartenlegende (unten links) */
 .diag-legend {
-  background: rgba(252, 252, 251, 0.94);
+  background: var(--th-glass, rgba(252, 252, 251, 0.94));
   border-radius: 6px;
   box-shadow: 0 1px 6px rgba(0, 0, 0, .25);
   padding: 5px 8px;

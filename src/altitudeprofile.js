@@ -23,26 +23,51 @@ import { fetchTerrainProfile, posOfPath } from "meteokit/gramet";
 import { fmtHeight, heightToDisplay, heightFromDisplay, heightUnit, fmtWind, unitState } from "./units.js";
 import { waypointsFromRun } from "./pathgeo.js";
 import * as cursorSync from "./cursorsync.js";
+import { chromeColors, isDarkTheme, onThemeChange } from "meteokit/theme";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const KT_PER_MS = 1.94384;
 
-const INK = "#0b0b0b";
-const INK_MUTED = "#52514e";
-const GRID = "#e8e7e3";
-const TERRAIN_FILL = "#e3e1dc";      // Modellorographie
-const TERRAIN_EDGE = "#9c9b95";
-const TERRAIN_HI_FILL = "rgba(74,71,64,0.35)"; // Mapterhorn, dunkler Schatten
-const TERRAIN_HI_EDGE = "#332f28";
-const T_COLOR = "#c0492f";
-const TD_COLOR = "#2f7dc9";
-const SPREAD_FILL = "rgba(120,120,120,0.14)";
-const WIND_FILL = "#cfe0f2";
-const WIND_EDGE = "#3d6fa0";
-const CLOUD_FILL = "#b7c9dc";
-const CLOUD_EDGE = "#7e93ab";
-const POS_FILL = "rgba(47,143,70,0.28)", POS_EDGE = "#2f8f46";   // steigend/Hebung
-const NEG_FILL = "rgba(192,57,43,0.24)", NEG_EDGE = "#c0392b";   // fallend/Sinken
+// Farben: tags das bisherige Bild (DAY), nachts Rahmen/Schrift/Gitter aus den
+// Grundwerten (meteokit/theme) und hellere Varianten der dunklen Linien.
+// Gesetzt zu Beginn jedes render() über applyChrome().
+const DAY = {
+  INK: "#0b0b0b", INK_MUTED: "#52514e", GRID: "#e8e7e3", GRID_STRONG: "#c9c8c2", DIVIDER: "#e2e0da",
+  TERRAIN_FILL: "#e3e1dc",      // Modellorographie
+  TERRAIN_EDGE: "#9c9b95",
+  TERRAIN_HI_FILL: "rgba(74,71,64,0.35)", // Mapterhorn, dunkler Schatten
+  TERRAIN_HI_EDGE: "#332f28",
+  T_COLOR: "#c0492f", TD_COLOR: "#2f7dc9",
+  SPREAD_FILL: "rgba(120,120,120,0.14)",
+  WIND_FILL: "#cfe0f2", WIND_EDGE: "#3d6fa0",
+  CLOUD_FILL: "#b7c9dc", CLOUD_EDGE: "#7e93ab",
+  POS_FILL: "rgba(47,143,70,0.28)", POS_EDGE: "#2f8f46",   // steigend/Hebung
+  NEG_FILL: "rgba(192,57,43,0.24)", NEG_EDGE: "#c0392b",   // fallend/Sinken
+};
+const NIGHT = {
+  ...DAY,
+  TERRAIN_FILL: "#3a3629", TERRAIN_EDGE: "#8c8577",
+  TERRAIN_HI_FILL: "rgba(200,190,170,0.22)", TERRAIN_HI_EDGE: "#c2b393",
+  T_COLOR: "#ff8a7a", TD_COLOR: "#6db8f0",
+  SPREAD_FILL: "rgba(200,200,200,0.12)",
+  WIND_FILL: "rgba(109,184,240,0.28)", WIND_EDGE: "#6db8f0",
+  CLOUD_FILL: "rgba(183,201,220,0.35)", CLOUD_EDGE: "#9fb3c9",
+  POS_FILL: "rgba(92,196,118,0.28)", POS_EDGE: "#5cc476",
+  NEG_FILL: "rgba(255,123,107,0.24)", NEG_EDGE: "#ff7b6b",
+};
+let INK, INK_MUTED, GRID, GRID_STRONG, DIVIDER, TERRAIN_FILL, TERRAIN_EDGE, TERRAIN_HI_FILL, TERRAIN_HI_EDGE,
+  T_COLOR, TD_COLOR, SPREAD_FILL, WIND_FILL, WIND_EDGE, CLOUD_FILL, CLOUD_EDGE, POS_FILL, POS_EDGE, NEG_FILL, NEG_EDGE;
+function applyChrome() {
+  const P = isDarkTheme() ? NIGHT : DAY;
+  const c = chromeColors({ ink: DAY.INK, muted: DAY.INK_MUTED, grid: DAY.GRID, gridStrong: DAY.GRID_STRONG });
+  ({ TERRAIN_FILL, TERRAIN_EDGE, TERRAIN_HI_FILL, TERRAIN_HI_EDGE, T_COLOR, TD_COLOR, SPREAD_FILL,
+    WIND_FILL, WIND_EDGE, CLOUD_FILL, CLOUD_EDGE, POS_FILL, POS_EDGE, NEG_FILL, NEG_EDGE } = P);
+  INK = c.ink; INK_MUTED = c.muted; GRID = c.grid; GRID_STRONG = c.gridStrong;
+  DIVIDER = isDarkTheme() ? c.grid : DAY.DIVIDER;
+}
+applyChrome();
+// Tag/Nacht-Wechsel: offenes Vertikalprofil neu zeichnen
+onThemeChange(() => { if (isOpen()) render(); });
 
 const STORAGE_KEY = "trajectories.altprofile.v1";
 
@@ -465,6 +490,7 @@ function sidePath(pts, base, keep) {
 function render() {
   const host = el("altprofile-body");
   if (!host || !lastData) return;
+  applyChrome();
   const { run, hiddenMethods, metExtras } = lastData;
   const waypoints = lastWaypoints, pos = lastPos;
   const markers = run.r.markers || [];
@@ -545,7 +571,7 @@ function render() {
     // statt dass Inhalt und nächster Titel ineinanderlaufen.
     if (i > 0) {
       const dividerY = b.top - GAP / 2;
-      svg.append(mk("line", { x1: 0, x2: W, y1: dividerY, y2: dividerY, stroke: "#e2e0da", "stroke-width": 1 }));
+      svg.append(mk("line", { x1: 0, x2: W, y1: dividerY, y2: dividerY, stroke: DIVIDER, "stroke-width": 1 }));
     }
     svg.append(text(M.l, b.top + 12, b.title, { size: 11, fill: INK, weight: 700 }));
     if (b.key === "hint") {

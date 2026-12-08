@@ -8,16 +8,24 @@
  */
 
 import { fmtHeight, heightToDisplay, heightFromDisplay, heightUnit } from "./units.js";
+import { chromeColors, isDarkTheme } from "meteokit/theme";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
-const INK = "#0b0b0b";
-const INK_MUTED = "#52514e";
-const GRID = "#e8e7e3";
-const TERRAIN_FILL = "#e3e1dc";
-const TERRAIN_EDGE = "#9c9b95";
+// Rahmenfarben: tags wie bisher, nachts aus den Grundwerten (meteokit/theme),
+// gesetzt zu Beginn jedes Zeichnens. Pfadfarben bleiben.
+let INK = "#0b0b0b", INK_MUTED = "#52514e", GRID = "#e8e7e3", GRID_STRONG = "#c9c8c2";
+let TERRAIN_FILL = "#e3e1dc", TERRAIN_EDGE = "#9c9b95";
+function applyChrome() {
+  const c = chromeColors({ ink: "#0b0b0b", muted: "#52514e", grid: "#e8e7e3", gridStrong: "#c9c8c2" });
+  INK = c.ink; INK_MUTED = c.muted; GRID = c.grid; GRID_STRONG = c.gridStrong;
+  const dark = isDarkTheme();
+  TERRAIN_FILL = dark ? "#3a3629" : "#e3e1dc";
+  TERRAIN_EDGE = dark ? "#8c8577" : "#9c9b95";
+}
 
 export function renderCrossSection(host, data) {
   host.innerHTML = "";
+  applyChrome();
   const { runs, t0Ms, direction, overlay } = data;
 
   const series = runs.map(({ r, color, label, terrain, dash }) => ({
@@ -123,7 +131,7 @@ export function renderCrossSection(host, data) {
       lx += 27 + s.label.length * 6.4;
     }
     if (i > 0) {
-      svg.append(mk("line", { x1: 0, x2: W, y1: top, y2: top, stroke: "#c9c8c2", "stroke-width": 1 }));
+      svg.append(mk("line", { x1: 0, x2: W, y1: top, y2: top, stroke: GRID_STRONG, "stroke-width": 1 }));
     }
   });
 
