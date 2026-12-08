@@ -48,7 +48,7 @@ python/
     compare_metrics.py        # pairing + haversine / along-track metrics
 ```
 
-Default API: `https://open-meteo.mah.priv.at` (`TRAJECTORIES_API_BASE` / `--api-base`).
+Default API: `https://open-meteo.wetterheidi.de` (`TRAJECTORIES_API_BASE` / `--api-base`).
 `httpx` uses `trust_env=False` so system proxies do not 403 the private host.
 
 ## Design choices (locked)

@@ -1,5 +1,5 @@
 import {
-  API_BASE, API_BASES, ELEVATION_API_BASES, DEV_PROXY_BASE, TRAJECTORY_API, TRAJECTORY_API_BASES, MODELS,
+  API_BASE, API_BASES, ELEVATION_API_BASES, TRAJECTORY_API, TRAJECTORY_API_BASES, MODELS,
   SERIES_COLORS, DEFAULT_HEIGHTS, HEIGHT_MIN, HEIGHT_MAX, MARKER_INTERVALS, METHODS,
 } from "./config.js";
 import {
@@ -1014,7 +1014,6 @@ const SOURCE_LABELS = {
   elevation: "Geländehöhe (DEM90)", surface: "Oberfläche (GRAMET)", trajectory: "Trajektorien-API",
 };
 function hostLabel(base) {
-  if (base === DEV_PROXY_BASE) return "open-meteo.mah.priv.at (Dev-Proxy)";
   try { return new URL(base).host; } catch { return base; }
 }
 function updateSourceInfo() {

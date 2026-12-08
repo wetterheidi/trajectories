@@ -6,7 +6,7 @@
 // App selbst, nicht ein Nachbau. Nur die Zielhöhe ist hier keine konstante
 // Fläche, sondern folgt dem GPS-Höhenprofil (computeAlongProfile).
 
-import { API_BASE, DEV_PROXY_BASE, MODELS } from "../config.js";
+import { API_BASE, MODELS } from "../config.js";
 import { getApiSources, onApiSourceChange } from "meteokit/apifetch";
 import { WindField } from "../windfield.js";
 import { computeAlongProfile } from "../integrator.js";
@@ -828,7 +828,6 @@ el("download").addEventListener("click", () => {
 
 // --- Datenquelle (wie Vorhersageseite) --------------------------------------
 function hostLabel(base) {
-  if (base === DEV_PROXY_BASE) return "open-meteo.mah.priv.at (Dev-Proxy)";
   try { return new URL(base).host; } catch { return base; }
 }
 function updateSourceInfo() {

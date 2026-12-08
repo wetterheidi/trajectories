@@ -3,8 +3,7 @@
 Webanwendung zur Berechnung und Kartendarstellung von Windtrajektorien
 (vorwärts und rückwärts) auf Basis der nativen ICON-Modelllevel (DWD ICON-D2 /
 ICON-EU / ICON Global) von
-[open-meteo.wetterheidi.de](https://open-meteo.wetterheidi.de), Fallback
-[open-meteo.mah.priv.at](https://open-meteo.mah.priv.at) (Michael).
+[open-meteo.wetterheidi.de](https://open-meteo.wetterheidi.de).
 
 Zwei Seiten aus einem Build:
 

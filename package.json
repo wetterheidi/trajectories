@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "NODE_OPTIONS=--max-http-header-size=131072 vite",
+    "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
     "test": "node test/integrator.test.mjs && node test/groundcheck.test.mjs && node test/diagnose.test.mjs",

@@ -6,7 +6,7 @@ import os
 import warnings
 from pathlib import Path
 
-_DEFAULT_API = "https://open-meteo.mah.priv.at"
+_DEFAULT_API = "https://open-meteo.wetterheidi.de"
 API_BASE = os.environ.get("TRAJECTORIES_API_BASE", _DEFAULT_API)
 
 _DEFAULT_OM_CANDIDATE = Path("/open-meteo")

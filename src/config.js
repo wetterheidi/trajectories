@@ -1,22 +1,18 @@
 import {
   API_BASE as KIT_API_BASE,
-  LEGACY_API_BASE as KIT_LEGACY_API_BASE,
   SURFACE_API_BASE,
 } from "meteokit/config";
 
 // Modelllevel-Hosts in Prioritätsreihenfolge (Umschaltung: meteokit/apifetch):
-// bevorzugt open-meteo.wetterheidi.de (CORS offen, auch im Dev-Betrieb direkt),
-// Michaels bisherige Instanz als Fallback. Die lässt per CORS-Allowlist nur
-// die Produktions-Origin direkt aus dem Browser durch -- im Dev-Server läuft
-// sie deshalb über den Vite-Proxy (vite.config.js).
+// open-meteo.wetterheidi.de (CORS offen, auch im Dev-Betrieb direkt). Michaels
+// frühere Instanz open-meteo.mah.priv.at war bis 2026-12 Fallback (samt
+// Dev-Proxy) und ist abgeschaltet; ein neuer Ausweich-Host käme hier dazu.
 export const API_BASE = KIT_API_BASE;
-export const DEV_PROXY_BASE = "/api-proxy";
-export const LEGACY_API_BASE = import.meta.env?.DEV ? DEV_PROXY_BASE : KIT_LEGACY_API_BASE;
-export const API_BASES = [API_BASE, LEGACY_API_BASE];
-// DEM90-Geländehöhe: der neue Server hat (Stand 2026-09-27) noch kein DEM90
-// und antwortet mit `{"elevation":[nan]}` -- fetchJsonWithFallback überspringt
-// das, sobald dort DEM90 liegt, greift er ohne Codeänderung.
-export const ELEVATION_API_BASES = [API_BASE, LEGACY_API_BASE, SURFACE_API_BASE];
+export const API_BASES = [API_BASE];
+// DEM90-Geländehöhe: neuer Server (DEM90 seit 2026-09-27), dann die
+// öffentliche Instanz; fetchJsonWithFallback überspringt unbrauchbare
+// Antworten wie `{"elevation":[nan]}`.
+export const ELEVATION_API_BASES = [API_BASE, SURFACE_API_BASE];
 
 /** FastAPI trajectories service (GeoJSON). Used when „API abrufen“ is checked.
  *  Seit 2026-09 primär auf trajectory.wetterheidi.de (CORS offen, auch für
