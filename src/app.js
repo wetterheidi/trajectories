@@ -16,7 +16,7 @@ import * as cursorSync from "./cursorsync.js";
 import { initGeoman } from "./geoman.js";
 import { createTimeline } from "./timeline.js";
 import { createAirspaceOverlay } from "meteokit/airspace";
-import { initCockpitSync } from "./cockpitSync.js";
+import { initCockpitSync, initCockpitPrefs } from "./cockpitSync.js";
 import { initThemeToggle } from "./themeToggle.js";
 
 // Tag/Nacht (meteokit/theme): eigener Schalter allein, Hülle eingebettet
@@ -2763,6 +2763,8 @@ function describeModuleLoadError(err) {
 loadMeta();
 
 // Kontext-Sync mit den anderen Tools (nur unter cockpit.wetterheidi.de aktiv)
+// Modell und Einheiten von der cockpit-Hülle (nur eingebettet)
+initCockpitPrefs();
 cockpit = initCockpitSync({
   map,
   getStart: () => state.start,

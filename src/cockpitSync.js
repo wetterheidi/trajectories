@@ -11,6 +11,7 @@
  * - Pfade (berechnete Trajektorien) kennt Kontext v0 noch nicht.
  */
 import { createContextSync, contextFromSearch } from "meteokit/context";
+import { bindPrefs, mapModel, setSelect, showModelNote } from "meteokit/prefs";
 
 const round4 = (x) => Math.round(x * 1e4) / 1e4;
 const samePoint = (a, b) => !!a && !!b && round4(a.lat) === round4(b.lat) && round4(a.lon) === round4(b.lon);
@@ -113,4 +114,24 @@ export function initCockpitSync({ map, getStart, setStart }) {
       if (!samePoint({ lat, lon }, sync.get().point)) sync.set({ point: { lat, lon } });
     },
   };
+}
+
+/**
+ * Zentrale Einstellungen der cockpit-Hülle (meteokit/prefs): Modell und
+ * Einheiten (Höhe, Wind). Nur eingebettet; die eigenen Schalter entfallen.
+ * trajectories rechnet in UTC – die Zeitanzeige der Hülle gilt hier nicht.
+ */
+export function initCockpitPrefs() {
+  const el = (id) => document.getElementById(id);
+  const MODEL = { icon_d2: "icon_d2", icon_eu: "icon_eu", icon_global: "icon_global" };
+  bindPrefs({
+    hide: [el("model")?.closest("label"), el("unitheight")?.closest(".grid2")],
+    apply(p) {
+      setSelect("unitheight", p.unitHeight);
+      setSelect("unitwind", p.unitWind);
+      const m = mapModel(p.model, MODEL);
+      if (m) setSelect("model", m);
+      showModelNote(el("startpos")?.closest(".row") ?? el("geocode"), m ? null : p.model, el("model")?.selectedOptions[0]?.textContent);
+    },
+  });
 }
