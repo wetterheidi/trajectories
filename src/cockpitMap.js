@@ -11,8 +11,9 @@
  * - "trajectories-cursor": die Wegpunktliste der Pfad-Session (GRAMET bzw.
  *   Trajektorienverlauf offen, s. cursorsync.js) – damit die Karte aus der
  *   Zeigerposition die Wegposition `s` bestimmen kann.
- * - Nachricht "traj-cursor" (Panel → Karte): Ort und Etikett der Cursormarke
- *   oder null. "traj-s" (Karte → Panel): Wegposition unter dem Zeiger.
+ * - Nachricht "cursor" (Panel → Karte, key "trajectories"): Ort und Etikett
+ *   der Cursormarke bzw. { off: true }. "cursor-s" (Karte → Panel):
+ *   Wegposition unter dem Zeiger (Karte: cursorsync.js).
  *
  * Mit eigener Karte (trajectories allein oder „mit Karte“ im cockpit)
  * passiert hier nichts — sonst zeichnete die cockpit-Karte doppelt.
@@ -63,16 +64,17 @@ export function initCockpitMap({ cursorSync, buildData, pathIsCurrent, cursorLab
   cursorSync.subscribe(({ at, source }) => {
     publishCursorPath();
     const ok = sentPath && at && Number.isFinite(at.lat) && Number.isFinite(at.lon);
-    bus.send("traj-cursor", ok ? {
+    bus.send("cursor", ok ? {
+      key: LAYER_KEY,
       lat: at.lat, lon: at.lon,
       color: sentPath.run?.color || "#ffffff",
       label: cursorLabel(at),
       source,
-    } : null);
+    } : { key: LAYER_KEY, off: true });
   });
 
-  bus.on("traj-s", (p) => {
-    if (!sentPath) return;
+  bus.on("cursor-s", (p) => {
+    if (p?.key !== LAYER_KEY || !sentPath) return;
     cursorSync.setCursor(Number.isFinite(p?.s) ? p.s : null, "karte");
   });
 

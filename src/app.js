@@ -886,6 +886,24 @@ el("metextras").addEventListener("change", () => {
   persist();
   markStale();
 });
+// Link im Trajektorienverlauf („einschalten und neu berechnen“): danach den
+// Verlauf wieder öffnen (die Neuberechnung schließt ihn).
+el("altprofile").addEventListener("enablemetextras", async () => {
+  if (!el("metextras").checked) {
+    el("metextras").checked = true;
+    el("metextras").dispatchEvent(new Event("change"));
+  }
+  if (state.running || el("run").disabled) return;
+  await runTrajectories();
+  reopenAltProfile();
+});
+
+/** Trajektorienverlauf (wieder) öffnen, falls zu und Läufe vorhanden. */
+function reopenAltProfile() {
+  if (el("altprofile").hidden && state.altProfile?.runs?.length && !el("altprofilebtn").disabled) {
+    el("altprofilebtn").click();
+  }
+}
 
 updateHeightContext();
 
@@ -1791,7 +1809,7 @@ async function runTrajectories() {
     // Vertikalprofil standardmäßig zu — nur der Knopf wird aktiv. Im
     // Live-Modus bleibt ein geöffnetes Profil offen und läuft mit.
     el("altprofilebtn").disabled = runs.length === 0;
-    if (liveMode && altProfileWasOpen && runs.length) showAltProfile(true);
+    if (liveMode && altProfileWasOpen && runs.length) reopenAltProfile();
     // Offene 3D-Ansicht läuft mit (Live-Modus, Neuberechnung).
     el("view3dbtn").disabled = !view3dAvailable();
     if (view3dMod && !el("view3d").hidden) view3dMod.update(view3dData());

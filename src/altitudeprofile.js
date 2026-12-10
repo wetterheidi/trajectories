@@ -416,6 +416,21 @@ function mk(tag, attrs) {
   for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
   return n;
 }
+/** Hinweis „Zusatzparameter fehlen“ als Link: schaltet sie ein und rechnet
+ *  neu (app.js hört auf das Ereignis `enablemetextras` am Panel). */
+function metExtrasLink(x, y, lead) {
+  const t = text(x, y, `${lead} — `, { size: 10 });
+  const a = mk("tspan", { fill: "var(--wh-accent, #1c5cab)", "text-decoration": "underline", style: "cursor:pointer" });
+  a.textContent = "einschalten und neu berechnen";
+  a.setAttribute("role", "button");
+  a.addEventListener("click", (e) => {
+    e.stopPropagation();
+    el("altprofile")?.dispatchEvent(new CustomEvent("enablemetextras", { bubbles: true }));
+  });
+  t.append(a);
+  return t;
+}
+
 function text(x, y, s, { anchor = "start", size = 10, fill = INK_MUTED, weight = 400 } = {}) {
   const t = mk("text", { x, y, "text-anchor": anchor, fill, "font-size": size, "font-weight": weight, "font-family": "inherit" });
   t.textContent = s;
@@ -575,7 +590,7 @@ function render() {
     }
     svg.append(text(M.l, b.top + 12, b.title, { size: 11, fill: INK, weight: 700 }));
     if (b.key === "hint") {
-      svg.append(text(M.l, b.top + b.h / 2 + 14, "Zusatzparameter nicht aktiv — in den Einstellungen einschalten.", { size: 10 }));
+      svg.append(metExtrasLink(M.l, b.top + b.h / 2 + 14, "Zusatzparameter nicht aktiv"));
       return;
     }
     const innerTop = b.top + 22;
@@ -773,7 +788,7 @@ function drawDeltaPRow(svg, yr, { markers, x, M }) {
   const series = deltaPSeries(markers);
   const finite = series.filter(Number.isFinite);
   if (!finite.length) {
-    svg.append(text(M.l, (yr.top + yr.bot) / 2, "Kein Luftdruck an den Marken — „Zusatzparameter“ in den Einstellungen einschalten.", { size: 10 }));
+    svg.append(metExtrasLink(M.l, (yr.top + yr.bot) / 2, "Kein Luftdruck an den Marken (Zusatzparameter)"));
     return frame(svg, yr, x.right, M);
   }
   const max = Math.max(1, ...finite.map(Math.abs)) * 1.2;
