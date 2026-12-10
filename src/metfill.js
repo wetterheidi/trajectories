@@ -17,9 +17,16 @@
  *   zwischen den Stundenterminen.
  * - WW: nächste Stunde (Kategorie, nicht mitteln).
  * - w: wie CLC linear in AGL und Zeit, Einheit aus der Antwort (m/s).
+ *
+ * Startmarke: Ältere Serverstände setzen keine Marke am Startzeitpunkt
+ * (erst nach dem ersten Intervall). Dann fehlt im Trajektorienverlauf der
+ * Anfang. addMissingStartMarkers() legt sie am ersten Bahnpunkt an; Wind,
+ * T/Td/RH und p kommen dafür ebenfalls aus der Modelllevel-API (u/v und T
+ * linear, p logarithmisch in der Höhe, Td/RH aus q wie windfield.js).
  */
 import { fetchWithFallback } from "meteokit/apifetch";
 import { API_BASES, MODELS } from "./config.js";
+import { dewpointC, relativeHumidityPct } from "./windfield.js";
 
 const POINTS_PER_REQUEST = 10;   // wie windfield.js
 const CONCURRENCY = 3;
@@ -27,6 +34,36 @@ const round5 = (x) => Math.round(x * 1e5) / 1e5;
 const firstFinite = (a) => (Array.isArray(a) ? a.find(Number.isFinite) ?? null : null);
 
 const needsMet = (m) => !!m.met && (!Number.isFinite(m.met.clc) || !Number.isFinite(m.met.ww));
+const needsWind = (m) => !Number.isFinite(m.u) || !Number.isFinite(m.v);
+const needsThermo = (m) => !!m.met && (!Number.isFinite(m.met.t) || !Number.isFinite(m.met.p));
+
+/**
+ * Fehlende Marke am Startzeitpunkt (erster Bahnpunkt) ergänzen – noch ohne
+ * Werte; fillMissingMet() befüllt sie. @returns Anzahl ergänzter Marken
+ */
+export function addMissingStartMarkers(runs, { metExtras = false, mode = null } = {}) {
+  let n = 0;
+  for (const run of runs) {
+    const p0 = run.r.points[0];
+    if (!p0 || !Number.isFinite(p0.tMs)) continue;
+    if (run.r.markers.some((m) => m.tMs === p0.tMs)) continue;
+    run.r.markers.unshift({
+      lat: p0.lat, lon: p0.lon, tMs: p0.tMs, z: p0.z ?? null,
+      u: NaN, v: NaN, w: null,
+      // Starthöhe über Grund ist bei AGL-Läufen bekannt, sonst aus z (s. u.)
+      heightAglM: mode === "agl" && Number.isFinite(run.heightM) ? run.heightM : null,
+      met: metExtras ? { t: null, td: null, rh: null, p: null, clc: null, ww: null } : null,
+      synthetic: true,
+    });
+    n++;
+  }
+  return n;
+}
+
+/** Ergänzte Startmarken wieder entfernen, die keinen Wind bekommen haben. */
+export function dropIncompleteStartMarkers(runs) {
+  for (const run of runs) run.r.markers = run.r.markers.filter((m) => !m.synthetic || !needsWind(m));
+}
 const needsW = (m, wPrefix) => !!wPrefix && !Number.isFinite(m.w);
 
 /** Marken, denen etwas fehlt (CLC/WW bei Zusatzparametern, w bei bekannter w-Variable). */
@@ -34,7 +71,7 @@ export function markersMissingMet(runs, { wPrefix = null } = {}) {
   const out = [];
   for (const run of runs) {
     for (const m of run.r.markers) {
-      if (needsMet(m) || needsW(m, wPrefix)) out.push(m);
+      if (needsMet(m) || needsW(m, wPrefix) || needsWind(m) || needsThermo(m)) out.push(m);
     }
   }
   return out;
@@ -118,11 +155,15 @@ export async function fillMissingMet(runs, modelKey, { signal, wPrefix = null } 
   }
   const wantMet = markers.some(needsMet);
   const wantW = markers.some((m) => needsW(m, wPrefix));
+  const wantWind = markers.some(needsWind);
+  const wantThermo = markers.some(needsThermo);
   const vars = wantMet ? ["weather_code"] : [];
   for (const l of levels) {
     vars.push(`height_agl_level${l}`);
     if (wantMet) vars.push(`cloud_cover_level${l}`);
     if (wantW) vars.push(`${wPrefix}_level${l}`);
+    if (wantWind) vars.push(`wind_u_component_level${l}`, `wind_v_component_level${l}`);
+    if (wantThermo) vars.push(`temperature_level${l}`, `specific_humidity_level${l}`, `pressure_level${l}`);
   }
 
   const chunks = [];
@@ -162,6 +203,28 @@ export async function fillMissingMet(runs, modelKey, { signal, wPrefix = null } 
           const f = unitFactor(d.hourly_units?.[`${wPrefix}_level${levels[0]}`]);
           const w = atHeight(column(wPrefix, f), z);
           if (Number.isFinite(w)) { m.w = w; did = true; }
+        }
+        const unit = (name) => d.hourly_units?.[`${name}_level${levels[0]}`];
+        if (needsWind(m) && Number.isFinite(z)) {
+          const f = unitFactor(unit("wind_u_component"));
+          const u = atHeight(column("wind_u_component", f), z);
+          const v = atHeight(column("wind_v_component", f), z);
+          if (Number.isFinite(u) && Number.isFinite(v)) { m.u = u; m.v = v; did = true; }
+        }
+        if (needsThermo(m) && Number.isFinite(z)) {
+          const tC = atHeight(column("temperature"), z);
+          // Druck logarithmisch in der Höhe (wie windfield.js)
+          const lnP = atHeight(column("pressure").filter(([, p]) => p > 0).map(([hh, p]) => [hh, Math.log(p)]), z);
+          const pHpa = Number.isFinite(lnP) ? Math.exp(lnP) : NaN;
+          const qF = unit("specific_humidity") === "g/kg" ? 1e-3 : 1;
+          const q = atHeight(column("specific_humidity", qF), z);
+          if (Number.isFinite(tC)) m.met.t = tC;
+          if (Number.isFinite(pHpa)) m.met.p = pHpa;
+          if (Number.isFinite(tC) && Number.isFinite(pHpa) && Number.isFinite(q)) {
+            m.met.td = dewpointC(q, pHpa, tC, null);
+            m.met.rh = relativeHumidityPct(q, pHpa, tC);
+          }
+          did = did || Number.isFinite(tC);
         }
         if (did || Number.isFinite(m.met?.ww)) filled++;
       });

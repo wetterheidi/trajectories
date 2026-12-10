@@ -19,7 +19,9 @@ import { createAirspaceOverlay } from "meteokit/airspace";
 import { initCockpitSync, initCockpitPrefs } from "./cockpitSync.js";
 import { initThemeToggle } from "./themeToggle.js";
 import { initCockpitMap } from "./cockpitMap.js";
-import { fillMissingMet, markersMissingMet } from "./metfill.js";
+import {
+  fillMissingMet, markersMissingMet, addMissingStartMarkers, dropIncompleteStartMarkers,
+} from "./metfill.js";
 
 // Tag/Nacht (meteokit/theme): eigener Schalter allein, Hülle eingebettet
 initThemeToggle(document.getElementById("themetoggle"));
@@ -1470,8 +1472,11 @@ async function runTrajectoriesViaApi({
     // Liefert der Server Bewölkung/WW (Zusatzparameter) oder w nicht (lokaler
     // OM-Datensatz ohne cloud_cover/weather_code/w), an den Marken nachholen.
     // Ein Fehler dabei kostet nur diese Werte, nicht den Lauf.
+    // Ältere Serverstände setzen keine Marke am Startzeitpunkt – dann fehlte
+    // im Trajektorienverlauf der Anfang; hier ergänzen und mit befüllen.
     let metNote = "";
     const wPrefix = wPrefixByModel.get(modelKey) ?? null;
+    addMissingStartMarkers(runs, { metExtras: el("metextras").checked, mode });
     if (markersMissingMet(runs, { wPrefix }).length) {
       setStatus("API: ergänze fehlende Werte an den Marken …");
       try {
@@ -1481,6 +1486,7 @@ async function runTrajectoriesViaApi({
         metNote = " · Zusatzwerte an den Marken nicht verfügbar";
         console.warn("[traj] Werte an den Marken nachholen:", err);
       }
+      dropIncompleteStartMarkers(runs);
     }
 
     for (const run of runs) attachRunLayer(run, state.layers);

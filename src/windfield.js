@@ -579,7 +579,7 @@ function theta(tK, pHpa) {
 /** Taupunkt (°C) über Wasser via Magnus, primär aus spezifischer Feuchte
  *  und Druck (Dampfdruck e = q·p / (0.622 + 0.378·q)); Fallback aus RH+T.
  *  Bewusst nicht die dew_point-Variable der API (Eis-Sättigung). */
-function dewpointC(qKgKg, pHpa, tC, rhPct) {
+export function dewpointC(qKgKg, pHpa, tC, rhPct) {
   let ePa = null;
   if (Number.isFinite(qKgKg) && qKgKg > 0 && Number.isFinite(pHpa) && pHpa > 0) {
     ePa = (qKgKg * pHpa * 100) / (0.622 + 0.378 * qKgKg);
@@ -593,7 +593,7 @@ function dewpointC(qKgKg, pHpa, tC, rhPct) {
 }
 
 /** Relative Feuchte (%) über Wasser via Magnus aus q, p und T. */
-function relativeHumidityPct(qKgKg, pHpa, tC) {
+export function relativeHumidityPct(qKgKg, pHpa, tC) {
   if (!(Number.isFinite(qKgKg) && qKgKg >= 0 && Number.isFinite(pHpa) && pHpa > 0 && Number.isFinite(tC))) {
     return null;
   }
