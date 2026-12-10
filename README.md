@@ -207,6 +207,9 @@ Offene Zusatzansichten laufen mit.
   Magnus-Formel (über Wasser) berechnet — bewusst nicht die dew_point-Variable
   der API (Eis-Sättigung). Opt-in, weil die Abrufe damit etwa doppelt so groß
   werden.
+  Liefert der Trajektorien-Server Bewölkung und WW nicht (lokaler
+  OM-Datensatz ohne `cloud_cover`/`weather_code`), holt die App beide an den
+  Zeitmarken nach (`src/metfill.js`, nächster Gitterpunkt).
 - *Lineal-Maximum* und *Rückblick* (s. o.).
 - *Höhe* (m/ft — gilt für Anzeige *und* Eingabe) und *Wind* (km/h, m/s, kt);
   intern wird durchgehend SI gerechnet, die Exporte bleiben SI.

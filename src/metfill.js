@@ -1,0 +1,139 @@
+/**
+ * Bewölkung (CLC) und Wetter (WW) an den Zeitmarken nachholen, wenn der
+ * Trajektorien-Server sie mit „Zusatzparameter" nicht liefert.
+ *
+ * Hintergrund: Mit `backend=auto` rechnet der Server auf dem lokalen
+ * OM-Datensatz, der (noch) kein `cloud_cover_levelN` / `weather_code`
+ * enthält (python/trajectories/windfield.py). T/Td/RH/p kommen trotzdem,
+ * CLC und WW fehlen dann. Sobald der Server sie liefert, findet diese
+ * Funktion nichts mehr zu tun.
+ *
+ * Werte wie im Browser-Rechenweg (windfield.js), aber schlanker: je Marke
+ * der nächste Gitterpunkt (`cell_selection=nearest`) statt bilinear über vier
+ * Ecken – an Zeitmarken genügt das, und es hält die Abrufe klein.
+ * - CLC: linear in der Höhe über Grund zwischen den Modellleveln und linear
+ *   zwischen den Stundenterminen.
+ * - WW: nächste Stunde (Kategorie, nicht mitteln).
+ */
+import { fetchWithFallback } from "meteokit/apifetch";
+import { API_BASES, MODELS } from "./config.js";
+
+const POINTS_PER_REQUEST = 10;   // wie windfield.js
+const CONCURRENCY = 3;
+const round5 = (x) => Math.round(x * 1e5) / 1e5;
+const firstFinite = (a) => (Array.isArray(a) ? a.find(Number.isFinite) ?? null : null);
+
+/** Marken, denen CLC und WW fehlen, obwohl Zusatzparameter da sind. */
+export function markersMissingMet(runs) {
+  const out = [];
+  for (const run of runs) {
+    for (const m of run.r.markers) {
+      if (m.met && !Number.isFinite(m.met.clc) && !Number.isFinite(m.met.ww)) out.push(m);
+    }
+  }
+  return out;
+}
+
+async function request(model, coords, vars, startDate, endDate, signal) {
+  const params = new URLSearchParams({
+    latitude: coords.map((c) => round5(c[0])).join(","),
+    longitude: coords.map((c) => round5(c[1])).join(","),
+    hourly: vars.join(","),
+    models: model.apiModel,
+    timeformat: "unixtime",
+    start_date: startDate,
+    end_date: endDate,
+    cell_selection: "nearest",
+  });
+  const resp = await fetchWithFallback(API_BASES, `/v1/forecast?${params}`, { signal, sourceKey: model.apiModel });
+  const body = await resp.text();
+  let data;
+  try { data = JSON.parse(body); } catch { throw new Error(`Serverfehler: ${body.slice(0, 120)}`); }
+  if (!resp.ok || data.error) throw new Error(data.reason ? `API-Fehler: ${data.reason.slice(0, 120)}` : `API-Fehler ${resp.status}`);
+  return Array.isArray(data) ? data : [data];
+}
+
+/** Wert eines Levels zur Zeit t (linear zwischen Stundenterminen). */
+function atTime(arr, times, t) {
+  if (!arr || !times?.length) return NaN;
+  if (t <= times[0]) return arr[0] ?? NaN;
+  const last = times.length - 1;
+  if (t >= times[last]) return arr[last] ?? NaN;
+  const i = Math.min(Math.floor((t - times[0]) / 3600), last - 1);
+  const f = (t - times[i]) / 3600;
+  const a = arr[i], b = arr[i + 1];
+  return Number.isFinite(a) && Number.isFinite(b) ? a + f * (b - a) : NaN;
+}
+
+/**
+ * Ergänzt m.met.clc und m.met.ww an den Marken (in place).
+ * @returns {Promise<number>} Anzahl ergänzter Marken
+ */
+export async function fillMissingMet(runs, modelKey, { signal } = {}) {
+  const markers = markersMissingMet(runs);
+  const model = MODELS[modelKey];
+  if (!markers.length || !model) return 0;
+
+  const tMs = markers.map((m) => m.tMs);
+  const startDate = new Date(Math.min(...tMs) - 3600e3).toISOString().slice(0, 10);
+  const endDate = new Date(Math.max(...tMs) + 3600e3).toISOString().slice(0, 10);
+
+  // Levelfenster: Sondierung an der ersten Marke, bis über die höchste Marke
+  // (Puffer wie windfield.js für konstante Höhe).
+  const agl = markers.map((m) => m.heightAglM).filter(Number.isFinite);
+  const requiredTop = ((agl.length ? Math.max(...agl) : 3000) + 1200) * 1.3;
+  const probeVars = [];
+  for (let l = 1; l <= model.nLevels; l++) probeVars.push(`height_agl_level${l}`);
+  const [probe] = await request(model, [[markers[0].lat, markers[0].lon]], probeVars, startDate, startDate, signal);
+  const levels = [];
+  for (let l = model.nLevels; l >= 1; l--) {
+    levels.push(l);
+    const h = firstFinite(probe.hourly?.[`height_agl_level${l}`]);
+    if (h != null && h >= requiredTop) break;
+  }
+  const vars = ["weather_code"];
+  for (const l of levels) vars.push(`height_agl_level${l}`, `cloud_cover_level${l}`);
+
+  const chunks = [];
+  for (let i = 0; i < markers.length; i += POINTS_PER_REQUEST) chunks.push(markers.slice(i, i + POINTS_PER_REQUEST));
+  let filled = 0, next = 0;
+  async function worker() {
+    while (next < chunks.length) {
+      const chunk = chunks[next++];
+      const res = await request(model, chunk.map((m) => [m.lat, m.lon]), vars, startDate, endDate, signal);
+      res.forEach((d, j) => {
+        const m = chunk[j];
+        const h = d.hourly || {};
+        const times = h.time || [];
+        const t = m.tMs / 1000;
+        // WW: nächste Stunde
+        if (times.length && Array.isArray(h.weather_code)) {
+          let ti = Math.round((t - times[0]) / 3600);
+          ti = Math.max(0, Math.min(ti, times.length - 1));
+          const ww = h.weather_code[ti];
+          if (Number.isFinite(ww)) m.met.ww = Math.round(ww);
+        }
+        // CLC: vertikal in AGL zwischen den umgebenden Leveln
+        const z = m.heightAglM;
+        if (Number.isFinite(z)) {
+          const col = levels.map((l) => [atTime(h[`height_agl_level${l}`], times, t), atTime(h[`cloud_cover_level${l}`], times, t)])
+            .filter(([hh, c]) => Number.isFinite(hh) && Number.isFinite(c));
+          if (col.length) {
+            let clc;
+            if (z <= col[0][0]) clc = col[0][1];
+            else if (z >= col[col.length - 1][0]) clc = col[col.length - 1][1];
+            else {
+              const k = col.findIndex(([hh]) => hh >= z);
+              const [h0, c0] = col[k - 1], [h1, c1] = col[k];
+              clc = h1 > h0 ? c0 + ((z - h0) / (h1 - h0)) * (c1 - c0) : c0;
+            }
+            m.met.clc = Math.max(0, Math.min(100, clc));
+          }
+        }
+        if (Number.isFinite(m.met.clc) || Number.isFinite(m.met.ww)) filled++;
+      });
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, chunks.length) }, worker));
+  return filled;
+}

@@ -19,6 +19,7 @@ import { createAirspaceOverlay } from "meteokit/airspace";
 import { initCockpitSync, initCockpitPrefs } from "./cockpitSync.js";
 import { initThemeToggle } from "./themeToggle.js";
 import { initCockpitMap } from "./cockpitMap.js";
+import { fillMissingMet, markersMissingMet } from "./metfill.js";
 
 // Tag/Nacht (meteokit/theme): eigener Schalter allein, Hülle eingebettet
 initThemeToggle(document.getElementById("themetoggle"));
@@ -1466,6 +1467,21 @@ async function runTrajectoriesViaApi({
     });
     if (!runs.length) throw new Error("API lieferte keine Trajektorien");
 
+    // Zusatzparameter: liefert der Server Bewölkung/WW nicht (lokaler
+    // OM-Datensatz ohne cloud_cover/weather_code), an den Marken nachholen.
+    // Ein Fehler dabei kostet nur diese beiden Werte, nicht den Lauf.
+    let metNote = "";
+    if (el("metextras").checked && markersMissingMet(runs).length) {
+      setStatus("API: ergänze Bewölkung und Wetter …");
+      try {
+        await fillMissingMet(runs, modelKey, { signal: abortCtrl.signal });
+      } catch (err) {
+        if (isAbort(err)) throw err;
+        metNote = " · Bewölkung/Wetter nicht verfügbar";
+        console.warn("[traj] Bewölkung/WW nachholen:", err);
+      }
+    }
+
     for (const run of runs) attachRunLayer(run, state.layers);
     for (const run of runs) drawCasing(run.r, run.layer);
     for (const run of runs) drawTrajectory(run.r, run.color, run.label, run.dash, run.layer);
@@ -1494,7 +1510,7 @@ async function runTrajectoriesViaApi({
     syncAltProfileHeightSelect();
     syncAltProfileMethodSelect();
     clearStale();
-    setStatus(`API: ${runs.length} Trajektorie(n) · ${fmtMs(ms)}`);
+    setStatus(`API: ${runs.length} Trajektorie(n) · ${fmtMs(ms)}${metNote}`);
   } catch (err) {
     const ms = performance.now() - t0;
     if (isAbort(err)) {
