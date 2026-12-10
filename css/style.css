@@ -1015,3 +1015,33 @@ input[type="range"] { width: 100%; margin: 4px 0 8px; }
   cursor: pointer;
 }
 .theme-toggle:hover { background: var(--wh-surface-2, #f4f3ef); }
+
+/* --- Panel ohne Karte (?nomap=1, cockpit) ---------------------------------
+   Die Läufe zeichnet die cockpit-Karte; die eigene Karte bleibt unsichtbar
+   bestehen (Rechnung, Cursor und Einpassen laufen unverändert). Das
+   Bedienfeld füllt das Panel, GRAMET, Trajektorienverlauf und 3D-Ansicht
+   öffnen sich darüber bildschirmfüllend (wie auf schmalen Geräten). */
+html.nomap body { background: var(--wh-bg, #f4f3ef); }
+html.nomap #map,
+html.nomap #cursor-readout { visibility: hidden; }
+html.nomap #panel {
+  inset: 0;
+  width: auto;
+  max-height: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+html.nomap #panel.collapsed { max-height: none; overflow-y: auto; }
+html.nomap #paneltoggle { display: none; }
+html.nomap #altprofile, html.nomap #altprofile.docked,
+html.nomap #gramet, html.nomap #gramet.docked,
+html.nomap #view3d {
+  inset: 0;
+  height: auto;
+  max-height: none;
+  border-radius: 0;
+}
+html.nomap #altprofile.docked #altprofile-dockbar,
+html.nomap #gramet.docked #gramet-dockbar { cursor: default; touch-action: auto; }
+html.nomap #altprofile .gm-grip, html.nomap #gramet .gm-grip,
+html.nomap #altprofile-dockmode, html.nomap #gramet-dockmode { display: none; }

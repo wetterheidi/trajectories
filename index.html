@@ -5,6 +5,9 @@
        Das Folgen steuert dann der zentrale Schalter der Hülle. -->
   <script>if (new URLSearchParams(location.search).has('embed')) document.documentElement.classList.add('embedded');</script>
   <style>html.embedded #panelhead h1 { display: none !important; }</style>
+  <!-- cockpit: ?nomap=1 = Panel ohne Karte; die Läufe zeichnet die cockpit-Karte
+       (src/cockpitMap.js). Die eigene Karte bleibt unsichtbar bestehen. -->
+  <script>if (new URLSearchParams(location.search).has('nomap')) document.documentElement.classList.add('nomap');</script>
   <!-- Tag/Nacht allein: gespeicherte Wahl früh setzen (Vorgabe Tag); s. src/themeToggle.js -->
   <script>try { if (localStorage.getItem('trajectories-theme') === 'dark') document.documentElement.dataset.whTheme = 'dark'; } catch (e) {}</script>
   <meta charset="UTF-8" />

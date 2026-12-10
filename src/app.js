@@ -18,6 +18,7 @@ import { createTimeline } from "./timeline.js";
 import { createAirspaceOverlay } from "meteokit/airspace";
 import { initCockpitSync, initCockpitPrefs } from "./cockpitSync.js";
 import { initThemeToggle } from "./themeToggle.js";
+import { initCockpitMap } from "./cockpitMap.js";
 
 // Tag/Nacht (meteokit/theme): eigener Schalter allein, Hülle eingebettet
 initThemeToggle(document.getElementById("themetoggle"));
@@ -38,6 +39,8 @@ const HAS_URL_START = Number.isFinite(URL_START_LAT) && Number.isFinite(URL_STAR
 /* global L */
 
 const el = (id) => document.getElementById(id);
+// cockpit-Panel ohne Karte: Veröffentlichen an die cockpit-Karte (s. unten)
+let cockpitMap = { publish() {} };
 
 // Maximale Trajektoriendauer je Rechenmodus. Die Browser-Berechnung fragt das
 // Windfeld direkt über die Live-API ab (wie dronecast) und reicht damit so
@@ -801,6 +804,7 @@ function onUnitsChange() {
   // zum Neuzeichnen angestoßen werden (s. altitudeprofile.js `syncUnits`).
   grametMod?.syncUnits({ height: unitState.height, wind: unitState.wind });
   altProfileMod?.syncUnits();
+  cockpitMap.publish();
   persist();
 }
 el("unitheight").addEventListener("change", onUnitsChange);
@@ -1468,6 +1472,7 @@ async function runTrajectoriesViaApi({
     for (const run of runs) reportResult(run);
 
     state.lastRuns = { runs, modelKey, mode, t0Ms, duration, direction };
+    cockpitMap.publish();
     el("download").disabled = false;
     // Vertikalprofil: terrain_m from API (model orography along each path).
     state.altProfile = {
@@ -1746,6 +1751,7 @@ async function runTrajectories() {
     const runs = [...activeRuns, ...pinRunList].sort((a, b) => a.heightM - b.heightM);
     for (const run of runs) reportResult(run);
     state.lastRuns = { runs, modelKey, mode, t0Ms, duration, direction };
+    cockpitMap.publish();
     el("download").disabled = runs.length === 0;
 
     // Vertikalprofil: Modellgelände entlang jedes Pfades aus dem Punkt-Cache.
@@ -1831,6 +1837,7 @@ function attachRunLayer(run, parentLayer) {
 
 function setRunVisible(run, visible) {
   run.visible = visible;
+  cockpitMap.publish();
   if (!run.layer) return;
   if (visible) run.layer.addTo(map);
   else map.removeLayer(run.layer);
@@ -1852,33 +1859,41 @@ function drawTrajectory(r, color, label, dash, layer) {
     .bindTooltip(label, { sticky: true });
 
   for (const m of r.markers) {
-    const dir = (Math.atan2(-m.u, -m.v) * 180 / Math.PI + 360) % 360;
-    const zLine = Number.isFinite(m.z) ? `<br>${fmtHeight(m.z)} NN` : "";
     const marker = L.circleMarker([m.lat, m.lon], {
       radius: 4, color, weight: 2, fillColor: "#ffffff", fillOpacity: 1, pane: "trajPane",
-    }).addTo(layer).bindTooltip(
-      `<div class="marker-tip">${fmtTime(m.tMs)}<br>${label}<br>` +
-      `${fmtWind(Math.hypot(m.u, m.v))} aus ${Math.round(dir)}°${zLine}` +
-      `${m.met ? "<br><em>klicken für Details</em>" : ""}</div>`,
-    );
-    if (m.met) {
-      const rows = [
-        `<strong>${fmtTime(m.tMs)}</strong>`,
-        label,
-        Number.isFinite(m.z) ? `Höhe: ${fmtHeight(m.z)} NN` : null,
-        Number.isFinite(m.heightAglM) ? `AGL: ${fmtHeight(m.heightAglM)}` : null,
-        `Wind: ${fmtWind(Math.hypot(m.u, m.v))} aus ${Math.round(dir)}°`,
-        Number.isFinite(m.met.t) ? `T: ${m.met.t.toFixed(1)} °C` : null,
-        Number.isFinite(m.met.td) ? `Td: ${m.met.td.toFixed(1)} °C` : null,
-        Number.isFinite(m.met.rh) ? `RH: ${Math.round(m.met.rh)} %` : null,
-        Number.isFinite(m.met.p) ? `p: ${m.met.p.toFixed(0)} hPa` : null,
-        Number.isFinite(m.met.clc) ? `Bedeckung: ${Math.round(m.met.clc)} %` : null,
-        Number.isFinite(m.met.ww) ? `WW: ${fmtWw(m.met.ww)}` : null,
-        `${m.lat.toFixed(4)}°N ${m.lon.toFixed(4)}°E`,
-      ];
-      marker.bindPopup(`<div class="marker-tip">${rows.filter(Boolean).join("<br>")}</div>`);
-    }
+    }).addTo(layer).bindTooltip(markerTipHtml(m, label));
+    const popup = markerPopupHtml(m, label);
+    if (popup) marker.bindPopup(popup);
   }
+}
+
+// Tooltip/Popup einer Zeitmarke — auch für die cockpit-Karte (cockpitMap.js).
+function markerTipHtml(m, label) {
+  const dir = (Math.atan2(-m.u, -m.v) * 180 / Math.PI + 360) % 360;
+  const zLine = Number.isFinite(m.z) ? `<br>${fmtHeight(m.z)} NN` : "";
+  return `<div class="marker-tip">${fmtTime(m.tMs)}<br>${label}<br>` +
+    `${fmtWind(Math.hypot(m.u, m.v))} aus ${Math.round(dir)}°${zLine}` +
+    `${m.met ? "<br><em>klicken für Details</em>" : ""}</div>`;
+}
+
+function markerPopupHtml(m, label) {
+  if (!m.met) return null;
+  const dir = (Math.atan2(-m.u, -m.v) * 180 / Math.PI + 360) % 360;
+  const rows = [
+    `<strong>${fmtTime(m.tMs)}</strong>`,
+    label,
+    Number.isFinite(m.z) ? `Höhe: ${fmtHeight(m.z)} NN` : null,
+    Number.isFinite(m.heightAglM) ? `AGL: ${fmtHeight(m.heightAglM)}` : null,
+    `Wind: ${fmtWind(Math.hypot(m.u, m.v))} aus ${Math.round(dir)}°`,
+    Number.isFinite(m.met.t) ? `T: ${m.met.t.toFixed(1)} °C` : null,
+    Number.isFinite(m.met.td) ? `Td: ${m.met.td.toFixed(1)} °C` : null,
+    Number.isFinite(m.met.rh) ? `RH: ${Math.round(m.met.rh)} %` : null,
+    Number.isFinite(m.met.p) ? `p: ${m.met.p.toFixed(0)} hPa` : null,
+    Number.isFinite(m.met.clc) ? `Bedeckung: ${Math.round(m.met.clc)} %` : null,
+    Number.isFinite(m.met.ww) ? `WW: ${fmtWw(m.met.ww)}` : null,
+    `${m.lat.toFixed(4)}°N ${m.lon.toFixed(4)}°E`,
+  ];
+  return `<div class="marker-tip">${rows.filter(Boolean).join("<br>")}</div>`;
 }
 
 // Augen-Icons (offen/durchgestrichen) als Inline-SVG — kein Icon-Font/CDN.
@@ -2001,6 +2016,7 @@ function parseGPX(text) {
 }
 
 function renderGpxList() {
+  cockpitMap.publish();
   const list = el("gpxlist");
   list.replaceChildren();
   for (const [id, up] of state.uploads) {
@@ -2463,6 +2479,35 @@ cursorSync.subscribe(({ at }) => {
   // Die Sticky-Tooltips der Linien und Marken sagen daneben dasselbe noch
   // einmal -- solange die Synchronisierung läuft, bleiben sie weg (s. CSS).
   container.classList.add("gm-sync");
+});
+
+// --- cockpit-Panel ohne Karte (?nomap=1): Läufe in der cockpit-Karte -------
+// Siehe cockpitMap.js. Läufe und GPX-Tracks als schlanke Struktur; Tooltips
+// und Popups fertig formatiert (Einheiten dieses Panels).
+cockpitMap = initCockpitMap({
+  cursorSync,
+  pathIsCurrent: (path) => !!state.lastRuns?.runs?.includes(path.run),
+  cursorLabel: (at) => `${fmtTime(at.t * 1000)}${Number.isFinite(at.z) ? ` · ${fmtHeight(at.z)} NN` : ""}`,
+  buildData() {
+    const rd = (x) => Math.round(x * 1e5) / 1e5;
+    const runs = (state.lastRuns?.runs ?? []).filter((run) => run.r.points.length > 1).map((run) => ({
+      label: run.label,
+      color: run.color,
+      dash: run.dash || null,
+      visible: run.visible !== false,
+      points: run.r.points.map((p) => [rd(p.lat), rd(p.lon), p.tMs]),
+      markers: run.r.markers.map((m) => ({
+        lat: rd(m.lat), lon: rd(m.lon), tip: markerTipHtml(m, run.label), popup: markerPopupHtml(m, run.label),
+      })),
+    }));
+    const gpx = [...state.uploads.values()].map((u) => ({
+      name: escapeHtml(u.name),
+      color: u.color,
+      lines: u.raw.lines.map((ln) => ({ name: escapeHtml(ln.name || u.name), points: ln.points.map((p) => [rd(p.lat), rd(p.lon)]) })),
+      points: u.raw.points.map((p) => ({ lat: rd(p.lat), lon: rd(p.lon), name: escapeHtml(p.name || u.name) })),
+    }));
+    return runs.length || gpx.length ? { v: 1, runs, gpx } : null;
+  },
 });
 
 /** Den Lauf, den das GRAMET zeigt, in den nicht verdeckten Teil der Karte

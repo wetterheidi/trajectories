@@ -315,6 +315,7 @@ Vorhersage, „→ Vorhersage“ im Kopf des Hindcasts.
 | `css/diagnose.css` | Hindcast-Unterschiede zu `css/style.css` (Petrol, Tabelle, Legende) |
 | `src/view3d.js` | 3D-Ansicht (CesiumJS lazy; Re:Earth / Ion / flat; Esri / OSM) |
 | `src/gramet.js` | GRAMET-Querschnitt entlang der aktiven Trajektorie (lazy, Web Component aus `meteokit/gramet`), Dock-Anordnung |
+| `src/cockpitMap.js` | cockpit-Panel ohne Karte (`?nomap=1`): veröffentlicht Läufe, GPX-Tracks und Cursor an die cockpit-Karte (`meteokit/layers`) |
 | `src/cursorsync.js` | Gemeinsame Positionsanzeige Karte ↔ GRAMET / Trajektorienverlauf (hält die eine Wegpunktliste, die alle benutzen) |
 | `test/` | Offline-Tests (Kreisschluss, Umkehrbarkeit, Bodenprüfung, Hindcast) + Live-Smoke-Test |
 
