@@ -23,12 +23,12 @@ const CONCURRENCY = 3;
 const round5 = (x) => Math.round(x * 1e5) / 1e5;
 const firstFinite = (a) => (Array.isArray(a) ? a.find(Number.isFinite) ?? null : null);
 
-/** Marken, denen CLC und WW fehlen, obwohl Zusatzparameter da sind. */
+/** Marken, denen CLC oder WW fehlen, obwohl Zusatzparameter da sind. */
 export function markersMissingMet(runs) {
   const out = [];
   for (const run of runs) {
     for (const m of run.r.markers) {
-      if (m.met && !Number.isFinite(m.met.clc) && !Number.isFinite(m.met.ww)) out.push(m);
+      if (m.met && (!Number.isFinite(m.met.clc) || !Number.isFinite(m.met.ww))) out.push(m);
     }
   }
   return out;
@@ -80,7 +80,10 @@ export async function fillMissingMet(runs, modelKey, { signal } = {}) {
 
   // Levelfenster: Sondierung an der ersten Marke, bis über die höchste Marke
   // (Puffer wie windfield.js für konstante Höhe).
-  const agl = markers.map((m) => m.heightAglM).filter(Number.isFinite);
+  // Höhe über Grund: vom Server (height_agl_m) oder – fehlt sie, etwa auf
+  // dem OM-Backend ohne Gelände an den Marken – aus der Höhe über NN;
+  // für das Levelfenster genügt dabei die Höhe über NN als obere Schranke.
+  const agl = markers.map((m) => (Number.isFinite(m.heightAglM) ? m.heightAglM : m.z)).filter(Number.isFinite);
   const requiredTop = ((agl.length ? Math.max(...agl) : 3000) + 1200) * 1.3;
   const probeVars = [];
   for (let l = 1; l <= model.nLevels; l++) probeVars.push(`height_agl_level${l}`);
@@ -107,15 +110,20 @@ export async function fillMissingMet(runs, modelKey, { signal } = {}) {
         const times = h.time || [];
         const t = m.tMs / 1000;
         // WW: nächste Stunde
-        if (times.length && Array.isArray(h.weather_code)) {
+        if (!Number.isFinite(m.met.ww) && times.length && Array.isArray(h.weather_code)) {
           let ti = Math.round((t - times[0]) / 3600);
           ti = Math.max(0, Math.min(ti, times.length - 1));
           const ww = h.weather_code[ti];
           if (Number.isFinite(ww)) m.met.ww = Math.round(ww);
         }
         // CLC: vertikal in AGL zwischen den umgebenden Leveln
+        // Fehlt height_agl_m, aus Höhe über NN minus Modellgelände am
+        // Gitterpunkt (`elevation` der Antwort, wie windfield.js).
+        if (!Number.isFinite(m.heightAglM) && Number.isFinite(m.z) && Number.isFinite(d.elevation)) {
+          m.heightAglM = m.z - d.elevation;
+        }
         const z = m.heightAglM;
-        if (Number.isFinite(z)) {
+        if (!Number.isFinite(m.met.clc) && Number.isFinite(z)) {
           const col = levels.map((l) => [atTime(h[`height_agl_level${l}`], times, t), atTime(h[`cloud_cover_level${l}`], times, t)])
             .filter(([hh, c]) => Number.isFinite(hh) && Number.isFinite(c));
           if (col.length) {
