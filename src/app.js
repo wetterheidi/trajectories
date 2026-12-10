@@ -2814,4 +2814,5 @@ cockpit = initCockpitSync({
   map,
   getStart: () => state.start,
   setStart: (lat, lon) => setStart(lat, lon),
+  hasRuns: () => !!state.lastRuns?.runs?.length,
 });

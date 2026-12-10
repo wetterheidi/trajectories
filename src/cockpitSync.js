@@ -7,7 +7,10 @@
  *   Startpunkt (Rechtsklick, Long-Press, Ziehen, Suche) wird gemeldet.
  * - Zeit: die Startzeit (#timeslider, Stunden seit Epoche) in beide
  *   Richtungen. Gesendet wird erst nach einer Nutzeraktion, damit das
- *   bloße Öffnen die anderen Tools nicht verstellt.
+ *   bloße Öffnen die anderen Tools nicht verstellt. Übernommen wird eine
+ *   fremde Zeit nur, solange keine Trajektorien gerechnet sind: danach
+ *   bewegt der Zeitregler der cockpit-Karte nur die Zeitmarke auf den
+ *   Bahnen, statt die Startzeit zu verstellen.
  * - Pfade (berechnete Trajektorien) kennt Kontext v0 noch nicht.
  */
 import { createContextSync, contextFromSearch } from "meteokit/context";
@@ -21,9 +24,10 @@ const samePoint = (a, b) => !!a && !!b && round4(a.lat) === round4(b.lat) && rou
  * @param {L.Map}    o.map
  * @param {Function} o.getStart  () => {lat, lon} | null
  * @param {Function} o.setStart  (lat, lon) => void
+ * @param {Function} [o.hasRuns] () => boolean – Trajektorien gerechnet
  * @returns {{ startSet(lat, lon): void } | null}
  */
-export function initCockpitSync({ map, getStart, setStart }) {
+export function initCockpitSync({ map, getStart, setStart, hasRuns = () => false }) {
   if (location.hostname !== "cockpit.wetterheidi.de") return null;
 
   const FOLLOW_KEY = "trajectories-sync";
@@ -46,7 +50,7 @@ export function initCockpitSync({ map, getStart, setStart }) {
 
   // Kontext → Startzeit (volle Stunde, im verfügbaren Bereich)
   function applyRemoteTime(t) {
-    if (!t || !slider) return;
+    if (!t || !slider || hasRuns()) return;
     const want = Math.round(Date.parse(t) / 3600e3);
     const v = Math.min(Math.max(want, +slider.min), +slider.max);
     if (!Number.isFinite(v) || +slider.value === v) return;
