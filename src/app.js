@@ -1467,18 +1467,19 @@ async function runTrajectoriesViaApi({
     });
     if (!runs.length) throw new Error("API lieferte keine Trajektorien");
 
-    // Zusatzparameter: liefert der Server Bewölkung/WW nicht (lokaler
-    // OM-Datensatz ohne cloud_cover/weather_code), an den Marken nachholen.
-    // Ein Fehler dabei kostet nur diese beiden Werte, nicht den Lauf.
+    // Liefert der Server Bewölkung/WW (Zusatzparameter) oder w nicht (lokaler
+    // OM-Datensatz ohne cloud_cover/weather_code/w), an den Marken nachholen.
+    // Ein Fehler dabei kostet nur diese Werte, nicht den Lauf.
     let metNote = "";
-    if (el("metextras").checked && markersMissingMet(runs).length) {
-      setStatus("API: ergänze Bewölkung und Wetter …");
+    const wPrefix = wPrefixByModel.get(modelKey) ?? null;
+    if (markersMissingMet(runs, { wPrefix }).length) {
+      setStatus("API: ergänze fehlende Werte an den Marken …");
       try {
-        await fillMissingMet(runs, modelKey, { signal: abortCtrl.signal });
+        await fillMissingMet(runs, modelKey, { signal: abortCtrl.signal, wPrefix });
       } catch (err) {
         if (isAbort(err)) throw err;
-        metNote = " · Bewölkung/Wetter nicht verfügbar";
-        console.warn("[traj] Bewölkung/WW nachholen:", err);
+        metNote = " · Zusatzwerte an den Marken nicht verfügbar";
+        console.warn("[traj] Werte an den Marken nachholen:", err);
       }
     }
 

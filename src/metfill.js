@@ -1,6 +1,8 @@
 /**
- * Bewölkung (CLC) und Wetter (WW) an den Zeitmarken nachholen, wenn der
- * Trajektorien-Server sie mit „Zusatzparameter" nicht liefert.
+ * Bewölkung (CLC), Wetter (WW) und Vertikalgeschwindigkeit (w) an den
+ * Zeitmarken nachholen, wenn der Trajektorien-Server sie nicht liefert
+ * (CLC/WW nur mit „Zusatzparameter“, w immer, sobald die Modelllevel-API
+ * eine w-Variable anbietet – wie im Browser-Rechenweg).
  *
  * Hintergrund: Mit `backend=auto` rechnet der Server auf dem lokalen
  * OM-Datensatz, der (noch) kein `cloud_cover_levelN` / `weather_code`
@@ -14,6 +16,7 @@
  * - CLC: linear in der Höhe über Grund zwischen den Modellleveln und linear
  *   zwischen den Stundenterminen.
  * - WW: nächste Stunde (Kategorie, nicht mitteln).
+ * - w: wie CLC linear in AGL und Zeit, Einheit aus der Antwort (m/s).
  */
 import { fetchWithFallback } from "meteokit/apifetch";
 import { API_BASES, MODELS } from "./config.js";
@@ -23,15 +26,34 @@ const CONCURRENCY = 3;
 const round5 = (x) => Math.round(x * 1e5) / 1e5;
 const firstFinite = (a) => (Array.isArray(a) ? a.find(Number.isFinite) ?? null : null);
 
-/** Marken, denen CLC oder WW fehlen, obwohl Zusatzparameter da sind. */
-export function markersMissingMet(runs) {
+const needsMet = (m) => !!m.met && (!Number.isFinite(m.met.clc) || !Number.isFinite(m.met.ww));
+const needsW = (m, wPrefix) => !!wPrefix && !Number.isFinite(m.w);
+
+/** Marken, denen etwas fehlt (CLC/WW bei Zusatzparametern, w bei bekannter w-Variable). */
+export function markersMissingMet(runs, { wPrefix = null } = {}) {
   const out = [];
   for (const run of runs) {
     for (const m of run.r.markers) {
-      if (m.met && (!Number.isFinite(m.met.clc) || !Number.isFinite(m.met.ww))) out.push(m);
+      if (needsMet(m) || needsW(m, wPrefix)) out.push(m);
     }
   }
   return out;
+}
+
+function unitFactor(unit) {
+  if (unit === "km/h") return 1 / 3.6;
+  if (unit === "cm/s") return 0.01;
+  return 1;
+}
+
+/** Wert in der Höhe z (AGL) aus einer Säule [[h, v], …] (h aufsteigend). */
+function atHeight(col, z) {
+  if (!col.length) return NaN;
+  if (z <= col[0][0]) return col[0][1];
+  if (z >= col[col.length - 1][0]) return col[col.length - 1][1];
+  const k = col.findIndex(([hh]) => hh >= z);
+  const [h0, v0] = col[k - 1], [h1, v1] = col[k];
+  return h1 > h0 ? v0 + ((z - h0) / (h1 - h0)) * (v1 - v0) : v0;
 }
 
 async function request(model, coords, vars, startDate, endDate, signal) {
@@ -69,8 +91,8 @@ function atTime(arr, times, t) {
  * Ergänzt m.met.clc und m.met.ww an den Marken (in place).
  * @returns {Promise<number>} Anzahl ergänzter Marken
  */
-export async function fillMissingMet(runs, modelKey, { signal } = {}) {
-  const markers = markersMissingMet(runs);
+export async function fillMissingMet(runs, modelKey, { signal, wPrefix = null } = {}) {
+  const markers = markersMissingMet(runs, { wPrefix });
   const model = MODELS[modelKey];
   if (!markers.length || !model) return 0;
 
@@ -94,8 +116,14 @@ export async function fillMissingMet(runs, modelKey, { signal } = {}) {
     const h = firstFinite(probe.hourly?.[`height_agl_level${l}`]);
     if (h != null && h >= requiredTop) break;
   }
-  const vars = ["weather_code"];
-  for (const l of levels) vars.push(`height_agl_level${l}`, `cloud_cover_level${l}`);
+  const wantMet = markers.some(needsMet);
+  const wantW = markers.some((m) => needsW(m, wPrefix));
+  const vars = wantMet ? ["weather_code"] : [];
+  for (const l of levels) {
+    vars.push(`height_agl_level${l}`);
+    if (wantMet) vars.push(`cloud_cover_level${l}`);
+    if (wantW) vars.push(`${wPrefix}_level${l}`);
+  }
 
   const chunks = [];
   for (let i = 0; i < markers.length; i += POINTS_PER_REQUEST) chunks.push(markers.slice(i, i + POINTS_PER_REQUEST));
@@ -110,35 +138,32 @@ export async function fillMissingMet(runs, modelKey, { signal } = {}) {
         const times = h.time || [];
         const t = m.tMs / 1000;
         // WW: nächste Stunde
-        if (!Number.isFinite(m.met.ww) && times.length && Array.isArray(h.weather_code)) {
+        if (m.met && !Number.isFinite(m.met.ww) && times.length && Array.isArray(h.weather_code)) {
           let ti = Math.round((t - times[0]) / 3600);
           ti = Math.max(0, Math.min(ti, times.length - 1));
           const ww = h.weather_code[ti];
           if (Number.isFinite(ww)) m.met.ww = Math.round(ww);
         }
-        // CLC: vertikal in AGL zwischen den umgebenden Leveln
-        // Fehlt height_agl_m, aus Höhe über NN minus Modellgelände am
+        // Höhe über Grund der Marke; fehlt height_agl_m, aus Höhe über NN minus Modellgelände am
         // Gitterpunkt (`elevation` der Antwort, wie windfield.js).
         if (!Number.isFinite(m.heightAglM) && Number.isFinite(m.z) && Number.isFinite(d.elevation)) {
           m.heightAglM = m.z - d.elevation;
         }
         const z = m.heightAglM;
-        if (!Number.isFinite(m.met.clc) && Number.isFinite(z)) {
-          const col = levels.map((l) => [atTime(h[`height_agl_level${l}`], times, t), atTime(h[`cloud_cover_level${l}`], times, t)])
-            .filter(([hh, c]) => Number.isFinite(hh) && Number.isFinite(c));
-          if (col.length) {
-            let clc;
-            if (z <= col[0][0]) clc = col[0][1];
-            else if (z >= col[col.length - 1][0]) clc = col[col.length - 1][1];
-            else {
-              const k = col.findIndex(([hh]) => hh >= z);
-              const [h0, c0] = col[k - 1], [h1, c1] = col[k];
-              clc = h1 > h0 ? c0 + ((z - h0) / (h1 - h0)) * (c1 - c0) : c0;
-            }
-            m.met.clc = Math.max(0, Math.min(100, clc));
-          }
+        const column = (name, f = 1) => levels
+          .map((l) => [atTime(h[`height_agl_level${l}`], times, t), atTime(h[`${name}_level${l}`], times, t) * f])
+          .filter(([hh, v]) => Number.isFinite(hh) && Number.isFinite(v));
+        let did = false;
+        if (m.met && !Number.isFinite(m.met.clc) && Number.isFinite(z)) {
+          const clc = atHeight(column("cloud_cover"), z);
+          if (Number.isFinite(clc)) { m.met.clc = Math.max(0, Math.min(100, clc)); did = true; }
         }
-        if (Number.isFinite(m.met.clc) || Number.isFinite(m.met.ww)) filled++;
+        if (needsW(m, wPrefix) && Number.isFinite(z)) {
+          const f = unitFactor(d.hourly_units?.[`${wPrefix}_level${levels[0]}`]);
+          const w = atHeight(column(wPrefix, f), z);
+          if (Number.isFinite(w)) { m.w = w; did = true; }
+        }
+        if (did || Number.isFinite(m.met?.ww)) filled++;
       });
     }
   }
