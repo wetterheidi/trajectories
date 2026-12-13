@@ -72,14 +72,18 @@
       <div class="label diag-sec">Zeitpunkt
         <span class="hint">(oder Maus über Spur bzw. Diagramm)</span></div>
       <input type="range" id="tslider" min="0" max="0" value="0" aria-label="Zeitpunkt entlang der Fahrt" />
-      <div id="readout" class="hint mono"></div>
+      <div class="diag-now">
+        <svg id="rose" viewBox="0 0 84 84" role="img" aria-label="Kompassrose: GPS-Kurs und Modell-Driftrichtungen zum gewählten Zeitpunkt"></svg>
+        <div id="readout" class="hint mono"></div>
+      </div>
 
       <div class="label diag-sec">Abstand Modellspur ↔ GPS</div>
       <div class="diag-chart"><canvas id="chSep" role="img" aria-label="Abstand zwischen Modellspur und GPS-Track über die Zeit"></canvas></div>
       <div class="label diag-sec">Geschwindigkeit: GPS über Grund vs. Modellwind</div>
       <div class="diag-chart"><canvas id="chSpd" role="img" aria-label="Geschwindigkeit GPS und Modellwind über die Zeit"></canvas></div>
-      <div class="label diag-sec">Richtung: GPS-Kurs vs. Modell-Zugrichtung</div>
-      <div class="diag-chart"><canvas id="chDir" role="img" aria-label="GPS-Kurs und Zugrichtung des Modellwinds über die Zeit"></canvas></div>
+      <div class="label diag-sec">Richtungsabweichung: Modell-Driftrichtung − GPS-Kurs
+        <span class="hint">(+ = Modell treibt rechts vom Kurs; blass = GPS-Fahrt unter 3 m/s, unsicher)</span></div>
+      <div class="diag-chart"><canvas id="chDir" role="img" aria-label="Abweichung der Modell-Driftrichtung vom GPS-Kurs über die Zeit"></canvas></div>
 
       <label class="row">
         <span class="label">Modell-Windpfeile <span class="hint">(alle 2 min am GPS-Ort)</span></span>

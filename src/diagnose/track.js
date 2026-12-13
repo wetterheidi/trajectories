@@ -19,7 +19,7 @@ export function bearing(la1, lo1, la2, lo2) {
   return (Math.atan2(y, x) / D2R + 360) % 360;
 }
 
-/** Windvektor -> Betrag und Zugrichtung (wohin, wie der GPS-Kurs). */
+/** Windvektor -> Betrag und Driftrichtung (wohin, wie der GPS-Kurs). */
 export function speedDir(u, v) {
   return { spd: Math.hypot(u, v), dir: (Math.atan2(u, v) / D2R + 360) % 360 };
 }

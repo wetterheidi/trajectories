@@ -260,8 +260,11 @@ Vorhersage, „→ Vorhersage“ im Kopf des Hindcasts.
   Ergebnis), statt abzubrechen.
 - **Ergebnis:** Spuren auf der Karte, Zeitschieber mit Ablage je Modell,
   Kennzahlen (Ablage Ende/max./mittel, Verlagerung, Vektor-Windfehler RMS,
-  Geschwindigkeits-Bias, mittlerer Richtungsfehler), Diagramme (Abstand,
-  Geschwindigkeit, Richtung) und CSV-Export aller Punkte.
+  Geschwindigkeits-Bias, mittlerer Richtungsfehler), Kompassrose am Readout
+  (GPS-Kurs + Driftrichtung je Modell zum Zeitpunkt), Diagramme (Abstand,
+  Geschwindigkeit, Richtungsabweichung Δ = Modell-Driftrichtung − GPS-Kurs in
+  −180…180° mit ±30°-Band; GPS-Fahrt 1,5–3 m/s blass, darunter ausgeblendet)
+  und CSV-Export aller Punkte.
 - **Maussync:** Gemeinsame Größe ist der Index in den GPS-Track (Modellspur-
   Punkt i = GPS-Punkt i). Maus über GPS-Track oder Modellspur (Trefferradius
   20 px, Antippen am Handy) bzw. über einem Diagramm setzt den Zeitschieber;

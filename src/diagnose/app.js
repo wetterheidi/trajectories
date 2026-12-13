@@ -15,7 +15,7 @@ import {
 } from "../units.js";
 import { probeArchive, bboxCenter } from "./archive.js";
 import {
-  parseTrackGPX, detectFlight, obsVel, dist, speedDir, diagStats,
+  parseTrackGPX, detectFlight, obsVel, dist, speedDir, diagStats, angleDiff,
 } from "./track.js";
 import {
   Chart, LineController, LineElement, PointElement, LinearScale, CategoryScale, Legend, Tooltip,
@@ -39,6 +39,16 @@ const MODEL_STYLE = {
   icon_global: { color: "#4a3aa7", dash: "14 4 3 4" },
 };
 const MODEL_ORDER = ["icon_d2", "icon_eu", "icon_global"];
+// GPS-Kurs: unter DIR_MIN_SPD reines Rauschen (ausgeblendet), bis
+// DIR_SURE_SPD unsicher (blass gezeichnet), darüber belastbar.
+const DIR_MIN_SPD = 1.5;
+const DIR_SURE_SPD = 3;
+const FAINT = 0.25;
+/** "#rrggbb" -> rgba mit Deckkraft a. */
+function fade(hex, a) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
+}
 const SHORT = { icon_d2: "ICON-D2", icon_eu: "ICON-EU", icon_global: "ICON Global" };
 // Spaltenköpfe der Kennzahlen-Tabelle (schmales Panel).
 const TINY = { icon_d2: "D2", icon_eu: "EU", icon_global: "Global" };
@@ -607,12 +617,35 @@ function drawCharts(keys) {
     ...keys.map((k) => ds(SHORT[k], idx.map((i) => spdOf(models[k].wind[i])),
       MODEL_STYLE[k].color, { borderDash: dashOf(k) })),
   ], windUnit(), { beginAtZero: true });
-  mk("chDir", labels, [
-    ds("GPS-Kurs", idx.map((i) => (obs[i] && obs[i].spd > 1.5 ? Math.round(obs[i].dir) : null)), GPS_COLOR, scatter),
-    ...keys.map((k) => ds(SHORT[k], idx.map((i) => (models[k].wind[i] ? Math.round(models[k].wind[i].dir) : null)),
-      MODEL_STYLE[k].color, scatter)),
-  ], "° (wohin)", { min: 0, max: 360, ticks: { stepSize: 90, color: "#52514e" } });
+  // Richtung als Abweichung Modell − GPS (−180…180°): kein Sprung über Nord,
+  // und echte Modellfehler stehen direkt als Abstand zur Nulllinie da.
+  const faint = idx.map((i) => obs[i] && obs[i].spd < DIR_SURE_SPD);
+  mk("chDir", labels, keys.map((k) => {
+    const c = MODEL_STYLE[k].color, pc = faint.map((f) => (f ? fade(c, FAINT) : c));
+    return ds(SHORT[k], idx.map((i) => {
+      const o = obs[i], w = models[k].wind[i];
+      return o && w && o.spd > DIR_MIN_SPD ? Math.round(angleDiff(w.dir, o.dir)) : null;
+    }), c, { ...scatter, pointBackgroundColor: pc, pointBorderColor: pc, pointBorderWidth: 0 });
+  }), "Δ Richtung (°)", {
+    min: -180, max: 180,
+    ticks: { stepSize: 45, color: "#52514e", callback: (v) => (v > 0 ? `+${v}` : `${v}`) },
+    grid: { color: (c) => (c.tick.value === 0 ? "#8a8984" : "#eeede9") },
+  }, [dirBandPlugin], (it) => `${it.dataset.label}: ${it.raw > 0 ? "+" : ""}${it.raw}°` +
+    (faint[it.dataIndex] ? " (GPS langsam)" : ""));
 }
+
+// Graues Band ±30° im Richtungsdiagramm: „passt im Rahmen“.
+const dirBandPlugin = {
+  id: "diagDirBand",
+  beforeDatasetsDraw(chart) {
+    const y = chart.scales.y, { left, right } = chart.chartArea;
+    const ctx = chart.ctx;
+    ctx.save();
+    ctx.fillStyle = "rgba(31, 41, 51, 0.06)";
+    ctx.fillRect(left, y.getPixelForValue(30), right - left, y.getPixelForValue(-30) - y.getPixelForValue(30));
+    ctx.restore();
+  },
+};
 
 // Senkrechte Linie am aktuellen Zeitpunkt (Zeitschieber/Maus), in allen
 // Diagrammen gleich -- die Brücke zwischen Karte und Zeitachse.
@@ -635,12 +668,12 @@ const cursorLinePlugin = {
   },
 };
 
-function mk(id, labels, datasets, yTitle, yOpt = {}) {
+function mk(id, labels, datasets, yTitle, yOpt = {}, plugins = [], tipLabel = undefined) {
   charts[id]?.destroy();
   charts[id] = new Chart(el(id), {
     type: "line",
     data: { labels, datasets },
-    plugins: [cursorLinePlugin],
+    plugins: [cursorLinePlugin, ...plugins],
     options: {
       animation: false,
       responsive: true,
@@ -657,7 +690,7 @@ function mk(id, labels, datasets, yTitle, yOpt = {}) {
       },
       plugins: {
         legend: { labels: { color: "#3a3935", boxWidth: 14, boxHeight: 2, font: { size: 11 } } },
-        tooltip: { callbacks: { title: (it) => `${it[0].label} UTC` } },
+        tooltip: { callbacks: { title: (it) => `${it[0].label} UTC`, ...(tipLabel ? { label: tipLabel } : {}) } },
       },
       scales: {
         x: { ticks: { color: "#52514e", maxTicksLimit: 7, maxRotation: 0 }, grid: { color: "#eeede9" } },
@@ -679,7 +712,8 @@ function updateCursor(source = null) {
   const { gps, models } = state.results;
   const i = +el("tslider").value, p = gps[i];
   cursor.gps.setLatLng([p.lat, p.lon]);
-  const ov = obsVel(gps, i);
+  const ov = state.results.obs[i];
+  const ovOk = ov && ov.spd > DIR_MIN_SPD;
   const lines = [
     `<b>${fmtT(p.tMs)} UTC</b> · ${fmtZ(p.z)}` +
     (ov ? ` · GPS ${fmtSpd(ov.spd)} nach ${Math.round(ov.dir)}°` : ""),
@@ -690,11 +724,46 @@ function updateCursor(source = null) {
     cursor.lines[k].setLatLngs([[p.lat, p.lon], [d.lat, d.lon]]);
     const after = i >= r.points.length ? " (nach Abbruch)" : "";
     lines.push(`${SHORT[k]}: ` +
-      (w ? `${fmtSpd(w.spd)} nach ${Math.round(w.dir)}° · ` : "") +
+      (w ? `${fmtSpd(w.spd)} nach ${Math.round(w.dir)}°` +
+        (ovOk ? ` (Δ ${fmtDelta(angleDiff(w.dir, ov.dir))})` : "") + " · " : "") +
       `Ablage <b>${fmtDist(dist(p.lat, p.lon, d.lat, d.lon))}</b>${after}`);
   }
   el("readout").innerHTML = lines.join("<br>");
+  drawRose(ov, MODEL_ORDER.filter((x) => models[x]).map((k) => [k, models[k].wind[i]]));
   syncCharts(i, source);
+}
+
+const fmtDelta = (d) => `${d > 0 ? "+" : d < 0 ? "−" : "±"}${Math.abs(Math.round(d))}°`;
+
+/** Kompassrose zum Zeitpunkt des Schiebers: GPS-Kurs (schwarz, blass wenn
+ *  langsam, fehlt unter DIR_MIN_SPD) und Driftrichtung je Modell, alle als
+ *  „wohin“-Pfeile vom Mittelpunkt aus. */
+function drawRose(ov, winds) {
+  const C = 42, R = 30;
+  const tip = (dir, r) => [C + r * Math.sin(dir * D2R), C - r * Math.cos(dir * D2R)];
+  const arrow = (dir, color, width, dash = "") => {
+    const [x, y] = tip(dir, R);
+    const head = [dir + 150, dir - 150].map((b) => {
+      const [hx, hy] = [x + 7 * Math.sin(b * D2R), y - 7 * Math.cos(b * D2R)];
+      return `${hx.toFixed(1)},${hy.toFixed(1)}`;
+    });
+    return `<line x1="${C}" y1="${C}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${color}" ` +
+      `stroke-width="${width}" stroke-linecap="round"${dash ? ` stroke-dasharray="${dash}"` : ""}/>` +
+      `<polygon points="${x.toFixed(1)},${y.toFixed(1)} ${head.join(" ")}" fill="${color}"/>`;
+  };
+  let svg = `<circle cx="${C}" cy="${C}" r="${R}" fill="#fff" stroke="#d6d5d0"/>`;
+  for (const [d, t] of [[0, "N"], [90, "O"], [180, "S"], [270, "W"]]) {
+    const [x1, y1] = tip(d, R - 4), [x2, y2] = tip(d, R);
+    const [tx, ty] = tip(d, R + 7);
+    svg += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#b5b4ae"/>` +
+      `<text x="${tx}" y="${ty}" font-size="9" fill="#52514e" text-anchor="middle" dominant-baseline="central">${t}</text>`;
+  }
+  for (const [k, w] of winds) {
+    if (w) svg += arrow(w.dir, MODEL_STYLE[k].color, 2, MODEL_STYLE[k].dash.split(" ").map((n) => n / 2).join(" "));
+  }
+  if (ov && ov.spd > DIR_MIN_SPD) svg += arrow(ov.dir, ov.spd < DIR_SURE_SPD ? fade(GPS_COLOR, 0.35) : GPS_COLOR, 3);
+  svg += `<circle cx="${C}" cy="${C}" r="2.5" fill="${GPS_COLOR}"/>`;
+  el("rose").innerHTML = svg;
 }
 el("tslider").addEventListener("input", () => updateCursor());
 
@@ -803,7 +872,7 @@ el("download").addEventListener("click", () => {
   const { gps, models } = state.results;
   const keys = MODEL_ORDER.filter((k) => models[k]);
   const head = ["zeit_utc", "gps_lat", "gps_lon", "gps_hoehe_m_nn", "gps_v_ms", "gps_kurs_grad"];
-  for (const k of keys) head.push(`${k}_lat`, `${k}_lon`, `${k}_ablage_m`, `${k}_wind_ms`, `${k}_zugrichtung_grad`);
+  for (const k of keys) head.push(`${k}_lat`, `${k}_lon`, `${k}_ablage_m`, `${k}_wind_ms`, `${k}_driftrichtung_grad`);
   const rows = [head.join(",")];
   gps.forEach((p, i) => {
     const ov = obsVel(gps, i);

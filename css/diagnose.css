@@ -152,7 +152,9 @@ body.diag.resizing #map { pointer-events: none; }
 .diag-table tr.warn td { color: var(--wh-warn, #8a5a00); }
 
 #tslider { width: 100%; accent-color: var(--diag-accent); }
-#readout { min-height: 2.6em; line-height: 1.5; }
+.diag-now { display: flex; align-items: center; gap: 10px; }
+#rose { flex: 0 0 84px; width: 84px; height: 84px; }
+#readout { flex: 1; min-width: 0; min-height: 2.6em; line-height: 1.5; }
 #readout b { color: var(--wh-text, #0b0b0b); }
 
 /* Höhe folgt der Panelbreite: 400 px Panel -> ~150 px, breit gezogen mehr,
