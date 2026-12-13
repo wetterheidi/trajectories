@@ -45,6 +45,11 @@ export const PL_MODELS = {
   ukmo_seamless: { label: "UKMO (Met Office)", tiny: "UKMO", grid: 0.09 },
   meteofrance_arome_france: { label: "AROME France", tiny: "AROME", grid: 0.025 },
   knmi_harmonie_arome_europe: { label: "HARMONIE-AROME (KNMI)", tiny: "HARM", grid: 0.025 },
+  // NOAA RRFS (Nachfolger von HRRR/NAM). Gitterweiten aus den Zellzentren,
+  // die Open-Meteo liefert (Lambert-Gitter, ~3 km bzw. ~12 km). Archiv auf
+  // der Historical-Forecast-API erst ab ca. 2026-10.
+  ncep_rrfs_conus: { label: "RRFS CONUS (NOAA)", tiny: "RRFS", grid: 0.026 },
+  ncep_rrfs_north_america: { label: "RRFS North America (NOAA)", tiny: "RRFS-NA", grid: 0.11 },
 };
 
 /** Standardatmosphäre: Höhe (m) einer Druckfläche, nur für die Levelauswahl. */

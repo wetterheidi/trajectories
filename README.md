@@ -260,7 +260,8 @@ Vorhersage, „→ Vorhersage“ im Kopf des Hindcasts.
   Ergebnis), statt abzubrechen.
 - **Vergleich auf Druckflächen (optional):** Häkchen „10 m + Druckflächen“ und
   Modellwahl (ICON-D2/EU/Global, ECMWF IFS 0,25°, GFS, UKMO, AROME France,
-  HARMONIE-AROME). Daten von der öffentlichen **Historical-Forecast-API** von
+  HARMONIE-AROME, RRFS CONUS und RRFS North America – RRFS erst ab ca.
+  2026-10 im Archiv). Daten von der öffentlichen **Historical-Forecast-API** von
   Open-Meteo (jüngste Läufe aneinandergesetzt, mindestens bis 2026-06 zurück),
   `src/diagnose/pressurefield.js`: 10-m-Wind auf Geländehöhe + 10 m, darüber
   die Druckflächen 1000–200 hPa auf ihrer geopotenziellen Höhe, linear in der
