@@ -14,6 +14,7 @@ import {
   unitState, setUnits, fmtHeight, windToDisplay, windUnit, distToDisplay, distUnit,
 } from "../units.js";
 import { probeArchive, bboxCenter } from "./archive.js";
+import { PressureField, PL_MODELS, probePressureModel } from "./pressurefield.js";
 import {
   parseTrackGPX, detectFlight, obsVel, dist, speedDir, diagStats, angleDiff,
 } from "./track.js";
@@ -52,6 +53,28 @@ function fade(hex, a) {
 const SHORT = { icon_d2: "ICON-D2", icon_eu: "ICON-EU", icon_global: "ICON Global" };
 // Spaltenköpfe der Kennzahlen-Tabelle (schmales Panel).
 const TINY = { icon_d2: "D2", icon_eu: "EU", icon_global: "Global" };
+
+// Spuren („Serien“): die Modelllevel-Modelle oben plus das Vergleichsmodell
+// auf Druckflächen (Schlüssel "pl"). Alles Zeichnen läuft über series(k),
+// nicht über die Modelltabellen -- so kommen später weitere Spuren (z. B.
+// einzelne Modellläufe) ohne Umbau hinzu. Grün + gepunktet hebt die
+// Druckflächen-Spur von allen Modelllevel-Spuren ab (Farbe aus der
+// validierten SERIES_COLORS-Palette der Vorhersageseite).
+const PL_STYLE = { color: "#008300", dash: "2 5", dot: true };
+function plDef(model) {
+  const m = PL_MODELS[model];
+  return {
+    short: `${m.label} (Druckfl.)`, tiny: `${m.tiny}·p`, ...PL_STYLE,
+    legend: `Druckflächen ${m.label} (Open-Meteo)`, csv: `pl_${model}`,
+  };
+}
+function baseSeries(k) {
+  if (k === "pl") return plDef(plState.model);
+  return { short: SHORT[k], tiny: TINY[k], ...MODEL_STYLE[k], legend: `Modellspur ${SHORT[k]}`, csv: k };
+}
+/** Darstellung einer Spur -- bei vorhandenem Ergebnis so, wie gerechnet. */
+const series = (k) => state.results?.defs?.[k] || baseSeries(k);
+const chipClass = (k) => `chip ${series(k).dot ? "dot" : "dash"}`;
 // Bei einer GPS-Höhe unter dem geglätteten Modellgelände (Start/Landung im
 // Tal, Mittelgebirge im Global-Modell) meldet WindField diesen Fehler --
 // hier wird dann das unterste Modelllevel genommen statt abzubrechen.
@@ -71,6 +94,7 @@ function persist() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
       models: [...selected], showArrows: el("showArrows").checked, baseLayer: activeBaseLayer,
+      pl: { on: plState.on, model: plState.model },
       units: { ...unitState }, panelWidth: panelW,
     }));
   } catch { /* Speichern ist Komfort, nie Fehlerquelle */ }
@@ -98,14 +122,23 @@ L.control.scale({ imperial: false }).addTo(map);
 
 const gpsLayer = L.layerGroup().addTo(map);
 const cursorLayer = L.layerGroup().addTo(map);
-const modelLayers = {}; // key -> {track, arrows}
-const overlays = { "GPS-Track": gpsLayer };
-for (const k of MODEL_ORDER) {
-  modelLayers[k] = { track: L.layerGroup().addTo(map), arrows: L.layerGroup().addTo(map) };
-  overlays[`${SHORT[k]}: Modellspur`] = modelLayers[k].track;
-  overlays[`${SHORT[k]}: Windpfeile`] = modelLayers[k].arrows;
+const modelLayers = {}; // Spur -> {track, arrows, name}
+const layerControl = L.control.layers(baseLayers, { "GPS-Track": gpsLayer }, { position: "topleft" }).addTo(map);
+
+/** Kartenebenen einer Spur, bei Bedarf angelegt. Ändert sich der Name (anderes
+ *  Druckflächenmodell), wird nur der Eintrag im Ebenen-Menü erneuert. */
+function layersOf(k) {
+  let ly = modelLayers[k];
+  if (!ly) ly = modelLayers[k] = { track: L.layerGroup().addTo(map), arrows: L.layerGroup().addTo(map), name: null };
+  const name = series(k).short;
+  if (ly.name !== name) {
+    if (ly.name) { layerControl.removeLayer(ly.track); layerControl.removeLayer(ly.arrows); }
+    layerControl.addOverlay(ly.track, `${name}: Modellspur`);
+    layerControl.addOverlay(ly.arrows, `${name}: Windpfeile`);
+    ly.name = name;
+  }
+  return ly;
 }
-L.control.layers(baseLayers, overlays, { position: "topleft" }).addTo(map);
 
 // --- Zustand ----------------------------------------------------------------
 const state = {
@@ -118,6 +151,16 @@ const selected = new Set(
   Array.isArray(saved.models) ? saved.models.filter((k) => MODELS[k]) : ["icon_d2", "icon_eu"],
 );
 if (typeof saved.showArrows === "boolean") el("showArrows").checked = saved.showArrows;
+// Vergleich mit einem Druckflächenmodell (öffentliche Open-Meteo-API).
+// run = Laufbeginn (ms) für einen Einzellauf -- vorbereitet, in der
+// Oberfläche noch nicht wählbar; null = Archiv aus den jüngsten Läufen.
+const plState = {
+  on: !!saved.pl?.on,
+  model: PL_MODELS[saved.pl?.model] ? saved.pl.model : "icon_eu",
+  run: null,
+  avail: null,   // {ok, note} für den gewählten Abschnitt, null = ungeprüft
+  probe: null,   // AbortController der laufenden Prüfung
+};
 
 // --- Formatierung -----------------------------------------------------------
 const pad2 = (n) => String(n).padStart(2, "0");
@@ -173,7 +216,63 @@ function renderModelList() {
     row.append(cb, chip, name, note);
     box.append(row);
   }
+  renderPlRow();
   updateRunButton();
+}
+
+// --- Vergleich auf Druckflächen ---------------------------------------------
+{
+  const sel = el("plmodel");
+  for (const [k, m] of Object.entries(PL_MODELS)) sel.append(new Option(m.label, k));
+  sel.value = plState.model;
+  el("plon").checked = plState.on;
+  el("plon").addEventListener("change", () => {
+    plState.on = el("plon").checked;
+    persist();
+    if (plState.on && !plState.avail) probePl(); else renderPlRow();
+  });
+  sel.addEventListener("change", () => {
+    plState.model = sel.value;
+    persist();
+    markStale();
+    probePl();
+  });
+}
+
+function plAvailability() {
+  if (!segment()) return { ok: true, note: "" };
+  return plState.avail || { ok: false, note: plState.probe ? "prüfe …" : "" };
+}
+
+function renderPlRow() {
+  const a = plAvailability();
+  el("plchip").className = chipClass("pl");
+  el("plchip").style.setProperty("--c", PL_STYLE.color);
+  el("plmodel").disabled = !plState.on;
+  el("plnote").textContent = plState.on ? a.note : "";
+  el("plrow").classList.toggle("off", plState.on && !a.ok && !plState.probe);
+  updateRunButton();
+}
+
+/** Prüfen, ob das Druckflächenmodell den Abschnitt abdeckt (Ort + Zeit). */
+async function probePl() {
+  plState.probe?.abort();
+  plState.avail = null;
+  const seg = segment();
+  if (!seg || !plState.on) { plState.probe = null; renderPlRow(); return; }
+  const ctrl = new AbortController();
+  plState.probe = ctrl;
+  renderPlRow();
+  const pts = state.track.points;
+  try {
+    plState.avail = await probePressureModel(plState.model, pts[seg.i0], pts[seg.i1],
+      { run: plState.run, signal: ctrl.signal });
+  } catch (err) {
+    if (err.name === "AbortError") return;
+    plState.avail = { ok: false, note: /Kontingent/.test(err.message) ? "Open-Meteo-Limit erreicht" : "Open-Meteo nicht erreichbar" };
+  }
+  if (plState.probe === ctrl) plState.probe = null;
+  renderPlRow();
 }
 
 /** Kann das Modell den gewählten Fahrtabschnitt rechnen? */
@@ -238,6 +337,7 @@ async function loadFile(file) {
     updateLegend();
     updateFlightHint();
     renderModelList();
+    probePl();
     setStatus("Track geladen. Fahrtabschnitt prüfen und berechnen.");
   } catch (err) {
     setStatus(`GPX nicht lesbar: ${err.message}`, true);
@@ -284,12 +384,17 @@ for (const id of ["tstart", "tend"]) {
   el(id).addEventListener("change", () => {
     updateFlightHint();
     renderModelList();
+    probePl();
     drawGps();
-    if (state.results) {
-      el("run").textContent = "Diagnose neu berechnen";
-      el("run").classList.add("stale");
-    }
+    markStale();
   });
+}
+
+/** Eingaben geändert, das angezeigte Ergebnis passt nicht mehr dazu. */
+function markStale() {
+  if (!state.results) return;
+  el("run").textContent = "Diagnose neu berechnen";
+  el("run").classList.add("stale");
 }
 
 // --- GPS-Track zeichnen -----------------------------------------------------
@@ -326,7 +431,7 @@ function updateLegend(keys = []) {
   const c = legend.getContainer();
   c.hidden = !state.track;
   c.innerHTML = [`${line(GPS_COLOR, null, 4)} GPS-Track (gefahren)`,
-    ...keys.map((k) => `${line(MODEL_STYLE[k].color, MODEL_STYLE[k].dash)} Modellspur ${SHORT[k]}`)]
+    ...keys.map((k) => `${line(series(k).color, series(k).dash)} ${series(k).legend}`)]
     .map((x) => `<div>${x}</div>`).join("");
 }
 
@@ -357,9 +462,11 @@ function addTimeMarks(pts, color, layer) {
 function updateRunButton() {
   if (state.running) return;
   const seg = segment();
-  const any = MODEL_ORDER.some((k) => selected.has(k) && availability(k).ok);
+  const any = MODEL_ORDER.some((k) => selected.has(k) && availability(k).ok) || plReady();
   el("run").disabled = !(seg && any);
 }
+
+const plReady = () => plState.on && !!plState.avail?.ok;
 
 function setProgress(frac) {
   el("progress").hidden = frac == null;
@@ -376,6 +483,9 @@ async function run() {
   const seg = segment();
   if (!seg) return;
   const models = MODEL_ORDER.filter((k) => selected.has(k) && availability(k).ok);
+  if (plReady()) models.push("pl");
+  // Darstellung so festhalten, wie gerechnet wurde (Modellwahl kann sich danach ändern).
+  const defs = Object.fromEntries(models.map((k) => [k, baseSeries(k)]));
   const gps = state.track.points.slice(seg.i0, seg.i1 + 1);
   const ctrl = new AbortController();
   state.running = ctrl;
@@ -383,22 +493,26 @@ async function run() {
   el("run").classList.remove("stale");
   el("run").classList.add("running");
   setProgress(0);
-  setStatus(`Lade Modellwind und rechne (${models.map((k) => SHORT[k]).join(", ")}) …`);
+  setStatus(`Lade Modellwind und rechne (${models.map((k) => defs[k].short).join(", ")}) …`);
 
   const frac = Object.fromEntries(models.map((k) => [k, 0]));
   const showFrac = () => setProgress(Math.max(0.02, models.reduce((s, k) => s + frac[k], 0) / models.length));
   const out = {};
   try {
     await Promise.all(models.map(async (k) => {
-      out[k] = await runModel(k, gps, ctrl.signal, (f) => { frac[k] = f; showFrac(); });
+      const prog = (f) => { frac[k] = f; showFrac(); };
+      out[k] = k === "pl"
+        ? await runPressure(plState.model, plState.run, gps, ctrl.signal, prog)
+        : await runModel(k, gps, ctrl.signal, prog);
     }));
-    state.results = { i0: seg.i0, i1: seg.i1, gps, models: out };
+    state.results = { i0: seg.i0, i1: seg.i1, gps, models: out, order: models, defs };
     drawResults();
     const notes = models.flatMap((k) => {
-      const r = out[k], n = [];
-      if (r.status !== "ok") n.push(`${SHORT[k]}: Abbruch um ${fmtT(r.points.at(-1).tMs)} UTC – ${r.reason}`);
+      const r = out[k], n = [], name = defs[k].short;
+      if (r.status !== "ok") n.push(`${name}: Abbruch um ${fmtT(r.points.at(-1).tMs)} UTC – ${r.reason}`);
       if (r.belowShare > 0.02) {
-        n.push(`${SHORT[k]}: ${Math.round(r.belowShare * 100)} % der Schritte unter Modellgelände (unterstes Level verwendet)`);
+        n.push(`${name}: ${Math.round(r.belowShare * 100)} % der Schritte unter ` +
+          (k === "pl" ? "Gelände (10-m-Wind verwendet)" : "Modellgelände (unterstes Level verwendet)"));
       }
       return n;
     });
@@ -430,6 +544,33 @@ async function runModel(k, gps, signal, onProgress) {
     }
     return r;
   };
+  return alongTrack(windAt, count, gps, signal, onProgress);
+}
+
+/** Dasselbe auf Druckflächen + 10 m (öffentliche Open-Meteo-API). Erst den
+ *  Korridor entlang des GPS-Tracks in wenigen Anfragen laden (30 % des
+ *  Fortschritts), dann rechnen; was die Modellspur außerhalb braucht, lädt
+ *  PressureField nach. */
+async function runPressure(model, run, gps, signal, onProgress) {
+  const pf = new PressureField(model, {
+    run, signal,
+    onWait: (sec) => setStatus(`Open-Meteo-Minutenlimit erreicht – warte ${sec} s und rechne dann weiter …`),
+  });
+  pf.init(Math.max(...gps.map((p) => p.z)), gps[0].tMs, gps.at(-1).tMs);
+  await pf.prefetch(gps, (f) => onProgress(0.3 * f));
+  const count = { n: 0, below: 0 };
+  const windAt = async (lat, lon, z, tMs) => {
+    count.n++;
+    const r = await pf.windAt(lat, lon, z, tMs);
+    if (r.below) count.below++;
+    return r;
+  };
+  return alongTrack(windAt, count, gps, signal, (f) => onProgress(0.3 + 0.7 * f));
+}
+
+/** Modellspur entlang des GPS-Profils + Modellwind an den GPS-Orten,
+ *  unabhängig von der Datenquelle (windAt). */
+async function alongTrack(windAt, count, gps, signal, onProgress) {
   // Modellspur: 90 % des Fortschritts, Wind am GPS-Ort den Rest.
   const res = await computeAlongProfile({
     windAt, lat0: gps[0].lat, lon0: gps[0].lon, profile: gps, signal,
@@ -455,7 +596,7 @@ const charts = {};
 let cursor = null; // {gps, models:{k: marker}, lines:{k: polyline}}
 
 function clearResults() {
-  for (const k of MODEL_ORDER) { modelLayers[k].track.clearLayers(); modelLayers[k].arrows.clearLayers(); }
+  for (const ly of Object.values(modelLayers)) { ly.track.clearLayers(); ly.arrows.clearLayers(); }
   cursorLayer.clearLayers();
   cursor = null;
   for (const id of Object.keys(charts)) { charts[id].destroy(); delete charts[id]; }
@@ -464,7 +605,7 @@ function clearResults() {
   el("run").textContent = "Diagnose berechnen";
 }
 
-const resultKeys = () => MODEL_ORDER.filter((k) => state.results?.models[k]);
+const resultKeys = () => (state.results?.order || []).filter((k) => state.results.models[k]);
 
 function drawResults() {
   const { gps, models } = state.results;
@@ -490,10 +631,10 @@ function drawResults() {
   // Tooltips aufspannen noch den Maussync über der Spur stören).
   cursor = { gps: null, models: {}, lines: {} };
   for (const k of keys) {
-    cursor.lines[k] = L.polyline([], { color: MODEL_STYLE[k].color, weight: 1.5, dashArray: "2 4", interactive: false })
+    cursor.lines[k] = L.polyline([], { color: series(k).color, weight: 1.5, dashArray: "2 4", interactive: false })
       .addTo(cursorLayer);
     cursor.models[k] = L.circleMarker([0, 0], {
-      radius: 7, color: "#fff", weight: 2, fillColor: MODEL_STYLE[k].color, fillOpacity: 1, interactive: false,
+      radius: 7, color: "#fff", weight: 2, fillColor: series(k).color, fillOpacity: 1, interactive: false,
     }).addTo(cursorLayer);
   }
   cursor.gps = L.circleMarker([0, 0], {
@@ -507,17 +648,17 @@ function drawResults() {
 
 function drawModelTracks(keys) {
   const { models } = state.results;
-  for (const k of MODEL_ORDER) modelLayers[k].track.clearLayers();
+  for (const ly of Object.values(modelLayers)) ly.track.clearLayers();
   for (const k of keys) {
-    const r = models[k], st = MODEL_STYLE[k];
+    const r = models[k], st = series(k);
     const ll = r.points.map((p) => [p.lat, p.lon]);
-    L.polyline(ll, { color: "#fff", weight: 6, opacity: 0.75 }).addTo(modelLayers[k].track);
-    L.polyline(ll, { color: st.color, weight: 3.5, dashArray: st.dash }).addTo(modelLayers[k].track)
-      .bindTooltip(`Modellspur ${SHORT[k]}`, { sticky: true });
+    L.polyline(ll, { color: "#fff", weight: 6, opacity: 0.75 }).addTo(layersOf(k).track);
+    L.polyline(ll, { color: st.color, weight: 3.5, dashArray: st.dash }).addTo(layersOf(k).track)
+      .bindTooltip(`Modellspur ${series(k).short}`, { sticky: true });
     L.circleMarker(ll.at(-1), { radius: 6, color: "#fff", weight: 2, fillColor: st.color, fillOpacity: 1 })
-      .addTo(modelLayers[k].track)
-      .bindTooltip(`${SHORT[k]}: Ende ${fmtT(r.points.at(-1).tMs)} UTC`);
-    addTimeMarks(r.points, st.color, modelLayers[k].track);
+      .addTo(layersOf(k).track)
+      .bindTooltip(`${series(k).short}: Ende ${fmtT(r.points.at(-1).tMs)} UTC`);
+    addTimeMarks(r.points, st.color, layersOf(k).track);
   }
 }
 
@@ -525,7 +666,7 @@ function drawModelTracks(keys) {
 function renderStats(keys) {
   const { gps, models, stats } = state.results;
   const head = `<tr><th></th>${keys.map((k) =>
-    `<th title="${SHORT[k]}"><span class="chip dash" style="--c:${MODEL_STYLE[k].color}"></span>${TINY[k]}</th>`).join("")}</tr>`;
+    `<th title="${series(k).short}"><span class="${chipClass(k)}" style="--c:${series(k).color}"></span>${series(k).tiny}</th>`).join("")}</tr>`;
   const s0 = stats[keys[0]];
   const rows = [
     ["Zeitraum", () => `${fmtHM(gps[0].tMs)}–${fmtHM(gps.at(-1).tMs)} UTC (${Math.round(s0.durSec / 60)} min)`, true],
@@ -547,16 +688,16 @@ function renderStats(keys) {
     : `<tr><td>${label}</td>${keys.map((k) => `<td>${f(stats[k], k)}</td>`).join("")}</tr>`).join("");
   const partial = keys.filter((k) => models[k].status !== "ok");
   el("stats").innerHTML = head + body + (partial.length
-    ? `<tr class="warn"><td colspan="${keys.length + 1}">Unvollständig: ${partial.map((k) => SHORT[k]).join(", ")} – Kennzahlen nur bis zum Abbruch.</td></tr>`
+    ? `<tr class="warn"><td colspan="${keys.length + 1}">Unvollständig: ${partial.map((k) => series(k).short).join(", ")} – Kennzahlen nur bis zum Abbruch.</td></tr>`
     : "");
 }
 
 function drawArrows() {
   const { gps, models } = state.results;
-  for (const k of MODEL_ORDER) modelLayers[k].arrows.clearLayers();
+  for (const ly of Object.values(modelLayers)) ly.arrows.clearLayers();
   if (!el("showArrows").checked) return;
-  for (const k of MODEL_ORDER.filter((x) => models[x])) {
-    const color = MODEL_STYLE[k].color, layer = modelLayers[k].arrows;
+  for (const k of resultKeys()) {
+    const color = series(k).color, layer = layersOf(k).arrows;
     let last = -Infinity;
     gps.forEach((p, i) => {
       if (p.tMs - last < 120e3) return;
@@ -567,7 +708,7 @@ function drawArrows() {
       const len = w.spd * 120;
       const [la2, lo2] = offset(p.lat, p.lon, w.dir, len);
       L.polyline([[p.lat, p.lon], [la2, lo2]], { color, weight: 2 }).addTo(layer)
-        .bindTooltip(`${fmtT(p.tMs)} UTC, ${fmtZ(p.z)}<br>${SHORT[k]}: ${fmtSpd(w.spd)} nach ${Math.round(w.dir)}°`);
+        .bindTooltip(`${fmtT(p.tMs)} UTC, ${fmtZ(p.z)}<br>${series(k).short}: ${fmtSpd(w.spd)} nach ${Math.round(w.dir)}°`);
       const hl = Math.max(40, len * 0.18);
       for (const b of [w.dir + 155, w.dir - 155]) {
         L.polyline([[la2, lo2], offset(la2, lo2, b, hl)], { color, weight: 2 }).addTo(layer);
@@ -607,22 +748,22 @@ function drawCharts(keys) {
     label, data, borderColor: color, backgroundColor: color, pointBackgroundColor: color,
     borderWidth: 2, pointRadius: 0, spanGaps: false, ...extra,
   });
-  const dashOf = (k) => MODEL_STYLE[k].dash.split(" ").map(Number);
+  const dashOf = (k) => series(k).dash.split(" ").map(Number);
   const scatter = { borderWidth: 0, pointRadius: 2, showLine: false };
 
-  mk("chSep", labels, keys.map((k) => ds(SHORT[k], idx.map((i) => sepOf(k, i)), MODEL_STYLE[k].color, { borderDash: dashOf(k) })),
+  mk("chSep", labels, keys.map((k) => ds(series(k).short, idx.map((i) => sepOf(k, i)), series(k).color, { borderDash: dashOf(k) })),
     distUnit(), { beginAtZero: true });
   mk("chSpd", labels, [
     ds("GPS über Grund", idx.map((i) => spdOf(obs[i])), GPS_COLOR),
-    ...keys.map((k) => ds(SHORT[k], idx.map((i) => spdOf(models[k].wind[i])),
-      MODEL_STYLE[k].color, { borderDash: dashOf(k) })),
+    ...keys.map((k) => ds(series(k).short, idx.map((i) => spdOf(models[k].wind[i])),
+      series(k).color, { borderDash: dashOf(k) })),
   ], windUnit(), { beginAtZero: true });
   // Richtung als Abweichung Modell − GPS (−180…180°): kein Sprung über Nord,
   // und echte Modellfehler stehen direkt als Abstand zur Nulllinie da.
   const faint = idx.map((i) => obs[i] && obs[i].spd < DIR_SURE_SPD);
   mk("chDir", labels, keys.map((k) => {
-    const c = MODEL_STYLE[k].color, pc = faint.map((f) => (f ? fade(c, FAINT) : c));
-    return ds(SHORT[k], idx.map((i) => {
+    const c = series(k).color, pc = faint.map((f) => (f ? fade(c, FAINT) : c));
+    return ds(series(k).short, idx.map((i) => {
       const o = obs[i], w = models[k].wind[i];
       return o && w && o.spd > DIR_MIN_SPD ? Math.round(angleDiff(w.dir, o.dir)) : null;
     }), c, { ...scatter, pointBackgroundColor: pc, pointBorderColor: pc, pointBorderWidth: 0 });
@@ -718,18 +859,18 @@ function updateCursor(source = null) {
     `<b>${fmtT(p.tMs)} UTC</b> · ${fmtZ(p.z)}` +
     (ov ? ` · GPS ${fmtSpd(ov.spd)} nach ${Math.round(ov.dir)}°` : ""),
   ];
-  for (const k of MODEL_ORDER.filter((x) => models[x])) {
+  for (const k of resultKeys()) {
     const r = models[k], d = r.points[Math.min(i, r.points.length - 1)], w = r.wind[i];
     cursor.models[k].setLatLng([d.lat, d.lon]);
     cursor.lines[k].setLatLngs([[p.lat, p.lon], [d.lat, d.lon]]);
     const after = i >= r.points.length ? " (nach Abbruch)" : "";
-    lines.push(`${SHORT[k]}: ` +
+    lines.push(`${series(k).short}: ` +
       (w ? `${fmtSpd(w.spd)} nach ${Math.round(w.dir)}°` +
         (ovOk ? ` (Δ ${fmtDelta(angleDiff(w.dir, ov.dir))})` : "") + " · " : "") +
       `Ablage <b>${fmtDist(dist(p.lat, p.lon, d.lat, d.lon))}</b>${after}`);
   }
   el("readout").innerHTML = lines.join("<br>");
-  drawRose(ov, MODEL_ORDER.filter((x) => models[x]).map((k) => [k, models[k].wind[i]]));
+  drawRose(ov, resultKeys().map((k) => [k, models[k].wind[i]]));
   syncCharts(i, source);
 }
 
@@ -759,7 +900,7 @@ function drawRose(ov, winds) {
       `<text x="${tx}" y="${ty}" font-size="9" fill="#52514e" text-anchor="middle" dominant-baseline="central">${t}</text>`;
   }
   for (const [k, w] of winds) {
-    if (w) svg += arrow(w.dir, MODEL_STYLE[k].color, 2, MODEL_STYLE[k].dash.split(" ").map((n) => n / 2).join(" "));
+    if (w) svg += arrow(w.dir, series(k).color, 2, series(k).dash.split(" ").map((n) => n / 2).join(" "));
   }
   if (ov && ov.spd > DIR_MIN_SPD) svg += arrow(ov.dir, ov.spd < DIR_SURE_SPD ? fade(GPS_COLOR, 0.35) : GPS_COLOR, 3);
   svg += `<circle cx="${C}" cy="${C}" r="2.5" fill="${GPS_COLOR}"/>`;
@@ -817,7 +958,7 @@ let projCache = null;
 function projectedTracks() {
   const r = state.results;
   if (!r) return null;
-  const visible = resultKeys().filter((k) => map.hasLayer(modelLayers[k].track));
+  const visible = resultKeys().filter((k) => map.hasLayer(layersOf(k).track));
   const withGps = map.hasLayer(gpsLayer);
   const o = map.getPixelOrigin();
   const key = `${map.getZoom()}|${o.x}|${o.y}|${withGps}|${visible.join()}`;
@@ -870,9 +1011,11 @@ map.on("click", (e) => {
 // --- CSV --------------------------------------------------------------------
 el("download").addEventListener("click", () => {
   const { gps, models } = state.results;
-  const keys = MODEL_ORDER.filter((k) => models[k]);
+  const keys = resultKeys();
   const head = ["zeit_utc", "gps_lat", "gps_lon", "gps_hoehe_m_nn", "gps_v_ms", "gps_kurs_grad"];
-  for (const k of keys) head.push(`${k}_lat`, `${k}_lon`, `${k}_ablage_m`, `${k}_wind_ms`, `${k}_driftrichtung_grad`);
+  for (const c of keys.map((k) => series(k).csv)) {
+    head.push(`${c}_lat`, `${c}_lon`, `${c}_ablage_m`, `${c}_wind_ms`, `${c}_driftrichtung_grad`);
+  }
   const rows = [head.join(",")];
   gps.forEach((p, i) => {
     const ov = obsVel(gps, i);

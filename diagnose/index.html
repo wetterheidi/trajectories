@@ -61,6 +61,16 @@
     <div id="modellist"></div>
     <div class="hint mono" id="archivehint">Prüfe Datenarchiv auf dem Server …</div>
 
+    <div class="label diag-sec">Vergleich auf Druckflächen
+      <span class="hint">(öffentliche Open-Meteo-API, auch andere Modelle)</span></div>
+    <label class="model-row" id="plrow">
+      <input type="checkbox" id="plon" />
+      <span id="plchip" class="chip dot"></span>
+      <span class="model-name">10 m + Druckflächen</span>
+      <span class="hint model-note mono" id="plnote"></span>
+    </label>
+    <select id="plmodel" aria-label="Modell für den Druckflächen-Vergleich" disabled></select>
+
     <button id="run" disabled>Diagnose berechnen</button>
     <div id="progress" hidden><div id="progressbar"></div></div>
     <div id="status"></div>
@@ -133,6 +143,18 @@
         solcher Schritte steht im Ergebnis.
       </p>
       <p class="hint">
+        Vergleich auf Druckflächen (optional): gleiche Rechnung, aber mit dem Wind, den
+        die öffentliche Open-Meteo-API für das gewählte Modell anbietet — 10-m-Wind
+        (Geländehöhe + 10 m) und die Druckflächen 1000–200 hPa auf ihrer geopotenziellen
+        Höhe, dazwischen linear in der Höhe. Flächen unter dem Modellboden (Druck über
+        dem Bodendruck) werden verworfen, unter 10 m gilt der 10-m-Wind. Horizontal
+        bilinear in Modellauflösung, zeitlich linear zwischen den Stunden. Daten:
+        Historical-Forecast-API, also wie oben die jeweils jüngsten Läufe aneinandergesetzt.
+        Der Unterschied zur Modelllevel-Spur desselben Modells zeigt, was die feinere
+        vertikale Auflösung bringt; mit einem anderen Modell wird es ein Modellvergleich.
+        „Unter Modellgelände“ heißt bei dieser Spur: unter dem Gelände des Gitterpunkts.
+      </p>
+      <p class="hint">
         Ein Ballon fährt mit dem Wind — die Abweichung der Modellspur ist also der
         aufsummierte Modellwindfehler entlang der Fahrt, ohne jede Korrektur.
         Rückblick nur so weit, wie das Archiv des Servers reicht (oben je Modell angezeigt).
@@ -142,6 +164,7 @@
     <div class="footer">
       Daten: DWD ICON via open-meteo.wetterheidi.de
       <span id="sourceinfo"></span><br />
+      Druckflächen-Vergleich: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a> (CC BY 4.0)<br />
       Für Vorhersagen: <a href="../">Windtrajektorien</a>
     </div>
   </div>

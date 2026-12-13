@@ -2,6 +2,7 @@
 // Profils (computeAlongProfile) und die reinen Track-Helfer.
 import { computeAlongProfile } from "../src/integrator.js";
 import { detectFlight, diagStats, obsVel, dist, angleDiff } from "../src/diagnose/track.js";
+import { PressureField } from "../src/diagnose/pressurefield.js";
 
 const R = 6371000;
 const DEG = 180 / Math.PI;
@@ -106,6 +107,59 @@ function profile(n, dtSec, zOf = () => 1000) {
   const w = diagStats(gps, gps, gps.map(() => ({ spd: 10, dir: 90 })), gps.map(() => ({ spd: 12, dir: 100 })));
   check("Kennzahlen: Bias +2 m/s, Richtung 10°", Math.abs(w.biasSpd - 2) < 1e-9 && Math.abs(w.meanAbsDir - 10) < 1e-9);
   check("Winkeldifferenz über 0°", angleDiff(5, 355) === 10 && angleDiff(355, 5) === -10);
+}
+
+// --- Druckflächen-Vergleich (PressureField) mit nachgebauter Open-Meteo-API ---
+// Boden 500 m, Bodendruck 955 hPa; Druckflächen auf Standardhöhe, Wind aus
+// West, Betrag steigt mit der Höhe. Flächen unter dem Boden (p >= 955) tragen
+// absichtlich Unsinn (99 m/s) -- sie müssen verworfen werden.
+{
+  const t0 = Date.parse("2026-12-12T00:00:00Z") / 1000;
+  const times = Array.from({ length: 48 }, (_, i) => t0 + 3600 * i);
+  const std = (p) => 44330.8 * (1 - (p / 1013.25) ** 0.190263);
+  let calls = 0, points = 0;
+  const fake = async (url) => {
+    calls++;
+    const q = new URL(url).searchParams;
+    const lats = q.get("latitude").split(","), vars = q.get("hourly").split(",");
+    points += lats.length;
+    const one = () => {
+      const h = { time: times };
+      for (const v of vars) {
+        const p = +(v.match(/_(\d+)hPa$/)?.[1] || 0);
+        const val = v === "surface_pressure" ? 955
+          : v.startsWith("geopotential_height") ? std(p)
+            : v.startsWith("wind_direction") ? 270
+              : v === "wind_speed_10m" ? 2
+                : p >= 955 ? 99 : 2 + (std(p) - 500) / 100;
+        h[v] = times.map(() => val);
+      }
+      return { elevation: 500, hourly: h };
+    };
+    const body = lats.length > 1 ? lats.map(one) : one();
+    return { ok: true, status: 200, json: async () => body };
+  };
+  const pf = new PressureField("icon_d2", { fetchImpl: fake });
+  pf.init(2000, t0 * 1000, (t0 + 7200) * 1000);
+  const at = (z) => pf.windAt(48.1, 11.5, z, (t0 + 1800) * 1000);
+  const below = await at(300), z10 = await at(510), mid = await at(700);
+  check("Druckfl.: unter Gelände -> 10-m-Wind, als below markiert", below.u === 2 && below.below === true);
+  check("Druckfl.: Westwind -> u > 0, v = 0", z10.u > 0 && Math.abs(z10.v) < 1e-9);
+  // 700 m liegt zwischen 950 hPa (~540 m, 2,4 m/s) und 925 hPa (~762 m, 4,62 m/s);
+  // 975/1000 hPa liegen unter dem Boden und dürfen nicht mitspielen.
+  check("Druckfl.: linear zwischen den Flächen über Grund", Math.abs(mid.u - 4) < 1e-6, `u=${mid.u.toFixed(4)}`);
+  check("Druckfl.: über der obersten Fläche -> Fehler", !!(await at(9000)).error);
+
+  calls = 0; points = 0;
+  const pf2 = new PressureField("icon_d2", { fetchImpl: fake });
+  const gps = Array.from({ length: 361 }, (_, i) => ({ lat: 48.1, lon: 11.5, z: 800 + 3 * i, tMs: (t0 + 3600 + i * 10) * 1000 }));
+  pf2.init(2000, gps[0].tMs, gps.at(-1).tMs);
+  await pf2.prefetch(gps);
+  const r = await computeAlongProfile({
+    windAt: (a, b, z, t) => pf2.windAt(a, b, z, t), lat0: 48.1, lon0: 11.5, profile: gps,
+  });
+  check("Druckfl.: Spur läuft durch (Nachladen außerhalb des Korridors)", r.status === "ok" && r.points.at(-1).lon > 11.9);
+  check("Druckfl.: kein Gitterpunkt doppelt geladen", points === pf2.points.size, `${points} geladen, ${pf2.points.size} verschieden`);
 }
 
 if (failures) {

@@ -122,6 +122,8 @@ body.diag.resizing #map { pointer-events: none; }
 .model-row.off .model-note { color: var(--wh-bad, #b3261e); }
 .diag .chip { width: 22px; height: 4px; }
 .chip.dash { background: none !important; border-top: 4px dashed var(--c); height: 0; box-shadow: none; }
+.chip.dot { background: none !important; border-top: 4px dotted var(--c); height: 0; box-shadow: none; }
+#plmodel { width: 100%; margin: 2px 0 4px; }
 
 /* Knöpfe in Petrol statt Blau. */
 .diag #run { background: var(--diag-accent); margin-top: 10px; }

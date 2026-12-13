@@ -258,6 +258,26 @@ Vorhersage, „→ Vorhersage“ im Kopf des Hindcasts.
   unterteilt, Petterssen bis 0,1 m konvergiert. Liegt die GPS-Höhe unter dem
   Modellgelände, wird das unterste Modelllevel genommen (Anteil steht im
   Ergebnis), statt abzubrechen.
+- **Vergleich auf Druckflächen (optional):** Häkchen „10 m + Druckflächen“ und
+  Modellwahl (ICON-D2/EU/Global, ECMWF IFS 0,25°, GFS, UKMO, AROME France,
+  HARMONIE-AROME). Daten von der öffentlichen **Historical-Forecast-API** von
+  Open-Meteo (jüngste Läufe aneinandergesetzt, mindestens bis 2026-06 zurück),
+  `src/diagnose/pressurefield.js`: 10-m-Wind auf Geländehöhe + 10 m, darüber
+  die Druckflächen 1000–200 hPa auf ihrer geopotenziellen Höhe, linear in der
+  Höhe; Flächen mit p ≥ Bodendruck (von der API unter Gelände extrapoliert)
+  werden verworfen. Horizontal bilinear auf einem Gitter in Modellauflösung
+  (`cell_selection=nearest`), zeitlich linear. Erst wird der Korridor entlang
+  des GPS-Tracks geladen, dann nur fehlende Ecken nach. Die Spur erscheint
+  grün gepunktet als eigene Spalte (z. B. „EU·p“). Zweck: Gewinn der nativen
+  Modelllevel gegenüber Druckflächen (gleiches Modell) bzw. Modellvergleich.
+  **Kontingent:** Die freie API zählt je Ort und je angefangene 10 Variablen
+  einen Aufruf (600/min, 5000/h, 10 000/Tag, je IP); eine ICON-D2-Fahrt kostet
+  einige hundert. Beim Minutenlimit wartet die Seite 60 s und rechnet weiter,
+  beim Stunden-/Tageslimit bricht sie mit Hinweis ab.
+  Einzelläufe (`single-runs-api`, `run=` + `forecast_hours`) sind in
+  `PressureField` schon angebunden (Option `run`), in der Oberfläche aber noch
+  nicht wählbar – ebenso wenig für die Modelllevel, deren Server (Stand
+  2026-12) keine Einzelläufe vorhält.
 - **Ergebnis:** Spuren auf der Karte, Zeitschieber mit Ablage je Modell,
   Kennzahlen (Ablage Ende/max./mittel, Verlagerung, Vektor-Windfehler RMS,
   Geschwindigkeits-Bias, mittlerer Richtungsfehler), Kompassrose am Readout
@@ -319,7 +339,7 @@ Vorhersage, „→ Vorhersage“ im Kopf des Hindcasts.
 | `src/geocode.js`, `src/coords.js` | Ortssuche (Photon) und Koordinateneingabe (Dezimal/MGRS) |
 | `src/geoman.js` | Zeichen-/Messwerkzeuge auf der Karte |
 | `src/units.js` | Anzeige-Einheiten (m/ft, km/h/m/s/kt) |
-| `diagnose/index.html`, `src/diagnose/` | Hindcast-Seite: `app.js` (UI), `track.js` (GPX, Start/Landung, Kennzahlen; ohne DOM), `archive.js` (Archivtiefe live) |
+| `diagnose/index.html`, `src/diagnose/` | Hindcast-Seite: `app.js` (UI), `track.js` (GPX, Start/Landung, Kennzahlen; ohne DOM), `archive.js` (Archivtiefe live), `pressurefield.js` (Vergleichswind auf Druckflächen, öffentliche Open-Meteo-API) |
 | `css/diagnose.css` | Hindcast-Unterschiede zu `css/style.css` (Petrol, Tabelle, Legende) |
 | `src/view3d.js` | 3D-Ansicht (CesiumJS lazy; Re:Earth / Ion / flat; Esri / OSM) |
 | `src/gramet.js` | GRAMET-Querschnitt entlang der aktiven Trajektorie (lazy, Web Component aus `meteokit/gramet`), Dock-Anordnung |
