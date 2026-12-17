@@ -7,6 +7,7 @@ import {
 } from "meteokit/apifetch";
 import { WindField } from "./windfield.js";
 import { computeTrajectory } from "./integrator.js";
+import { xmlEsc, kmlColor, gpxHeader, gpxTrackColor, kmlCoords } from "./geoexport.js";
 import {
   setUnits, unitState, fmtHeight, fmtWind, heightUnit,
   heightToDisplay, heightFromDisplay, heightSliderCfg,
@@ -2633,11 +2634,6 @@ function trackName({ r, label }, direction) {
     : `${label} · Ziel ${z0} ← Herkunft ${zEnd}`;
 }
 
-function xmlEsc(s) {
-  return String(s).replace(/[<>&'"]/g, (c) =>
-    ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", "'": "&apos;", '"': "&quot;" }[c]));
-}
-
 function buildGeoJSON({ runs, modelKey, mode, t0Ms, duration, direction }) {
   const rd = (x) => Math.round(x * 1e5) / 1e5;
   const round1 = (x) => Number.isFinite(x) ? Math.round(x * 10) / 10 : null;
@@ -2705,22 +2701,11 @@ function buildGeoJSON({ runs, modelKey, mode, t0Ms, duration, direction }) {
  *  Hex; zusätzlich Garmins gpxx:DisplayColor als nächster Standardname). */
 function buildGPX({ runs, modelKey, t0Ms, direction }) {
   const iso = (ms) => new Date(ms).toISOString();
-  const out = [
-    '<?xml version="1.0" encoding="UTF-8"?>',
-    '<gpx version="1.1" creator="Windtrajektorien"' +
-      ' xmlns="http://www.topografix.com/GPX/1/1"' +
-      ' xmlns:gpx_style="http://www.topografix.com/GPX/gpx_style/0/2"' +
-      ' xmlns:gpxx="http://www.garmin.com/xmlschemas/GpxExtensions/v3">',
-    `  <metadata><name>Trajektorien ${xmlEsc(modelKey)}</name><time>${iso(t0Ms)}</time></metadata>`,
-  ];
+  const out = gpxHeader(`Trajektorien ${modelKey}`, iso(t0Ms));
   for (const run of runs) {
-    const hex = run.color.replace("#", "").toLowerCase();
     out.push("  <trk>");
     out.push(`    <name>${xmlEsc(trackName(run, direction))}</name>`);
-    out.push("    <extensions>");
-    out.push(`      <gpx_style:line><gpx_style:color>${hex}</gpx_style:color></gpx_style:line>`);
-    out.push(`      <gpxx:TrackExtension><gpxx:DisplayColor>${gpxNamedColor(run.color)}</gpxx:DisplayColor></gpxx:TrackExtension>`);
-    out.push("    </extensions>");
+    out.push(...gpxTrackColor(run.color));
     out.push("    <trkseg>");
     for (const p of run.r.points) {
       const ele = Number.isFinite(p.z) ? `<ele>${Math.round(p.z)}</ele>` : "";
@@ -2743,16 +2728,7 @@ function buildKML({ runs, modelKey, direction }) {
     `    <name>Trajektorien ${xmlEsc(modelKey)}</name>`,
   ];
   for (const run of runs) {
-    const pts = run.r.points;
-    const has3d = pts.some((p) => Number.isFinite(p.z));
-    // Fehlende Höhen (z == null) mit dem nächstbekannten Wert füllen, damit im
-    // absoluten Modus kein Ausreißer auf Meereshöhe entsteht.
-    const zFill = pts.map((p) => p.z);
-    for (let i = 1; i < zFill.length; i++) if (!Number.isFinite(zFill[i])) zFill[i] = zFill[i - 1];
-    for (let i = zFill.length - 2; i >= 0; i--) if (!Number.isFinite(zFill[i])) zFill[i] = zFill[i + 1];
-    const coords = pts
-      .map((p, i) => `${p.lon.toFixed(6)},${p.lat.toFixed(6)},${Number.isFinite(zFill[i]) ? Math.round(zFill[i]) : 0}`)
-      .join(" ");
+    const { coords, has3d } = kmlCoords(run.r.points);
     out.push("    <Placemark>");
     out.push(`      <name>${xmlEsc(trackName(run, direction))}</name>`);
     out.push(`      <Style><LineStyle><color>${kmlColor(run.color)}</color><width>3</width></LineStyle></Style>`);
@@ -2765,34 +2741,6 @@ function buildKML({ runs, modelKey, direction }) {
   }
   out.push("  </Document>", "</kml>");
   return out.join("\n");
-}
-
-/** #rrggbb → KML-Farbe aabbggrr (voll deckend). */
-function kmlColor(hex) {
-  const h = hex.replace("#", "");
-  return `ff${h.slice(4, 6)}${h.slice(2, 4)}${h.slice(0, 2)}`.toLowerCase();
-}
-
-/** Nächster der 16 Garmin-Standardfarbnamen zu #rrggbb (für gpxx:DisplayColor,
- *  das nur benannte Farben kennt). Der exakte Hex steckt in gpx_style:color. */
-function gpxNamedColor(hex) {
-  const h = hex.replace("#", "");
-  const r = parseInt(h.slice(0, 2), 16);
-  const g = parseInt(h.slice(2, 4), 16);
-  const b = parseInt(h.slice(4, 6), 16);
-  const palette = [
-    ["Black", 0, 0, 0], ["DarkRed", 139, 0, 0], ["DarkGreen", 0, 100, 0],
-    ["DarkYellow", 139, 139, 0], ["DarkBlue", 0, 0, 139], ["DarkMagenta", 139, 0, 139],
-    ["DarkCyan", 0, 139, 139], ["LightGray", 211, 211, 211], ["DarkGray", 105, 105, 105],
-    ["Red", 255, 0, 0], ["Green", 0, 255, 0], ["Yellow", 255, 255, 0],
-    ["Blue", 0, 0, 255], ["Magenta", 255, 0, 255], ["Cyan", 0, 255, 255], ["White", 255, 255, 255],
-  ];
-  let best = "DarkGray", bestD = Infinity;
-  for (const [name, pr, pg, pb] of palette) {
-    const d = (r - pr) ** 2 + (g - pg) ** 2 + (b - pb) ** 2;
-    if (d < bestD) { bestD = d; best = name; }
-  }
-  return best;
 }
 
 // --- Helfer -----------------------------------------------------------------

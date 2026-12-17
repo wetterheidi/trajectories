@@ -15,6 +15,8 @@ import {
 } from "../units.js";
 import { probeArchive, bboxCenter } from "./archive.js";
 import { PressureField, PL_MODELS, probePressureModel } from "./pressurefield.js";
+import { HINDCAST_FORMATS } from "./export.js";
+import { saveBlob } from "../geoexport.js";
 import {
   parseTrackGPX, detectFlight, obsVel, dist, speedDir, diagStats, angleDiff,
 } from "./track.js";
@@ -93,7 +95,7 @@ let panelW = 400; // Breite des Bedienfelds am Desktop, s. „Bedienfeld“ unte
 function persist() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
-      models: [...selected], showArrows: el("showArrows").checked, baseLayer: activeBaseLayer,
+      models: [...selected], showArrows: el("showArrows").checked, downloadFmt: el("downloadfmt").value, baseLayer: activeBaseLayer,
       pl: { on: plState.on, model: plState.model },
       units: { ...unitState }, panelWidth: panelW,
     }));
@@ -151,6 +153,7 @@ const selected = new Set(
   Array.isArray(saved.models) ? saved.models.filter((k) => MODELS[k]) : ["icon_d2", "icon_eu"],
 );
 if (typeof saved.showArrows === "boolean") el("showArrows").checked = saved.showArrows;
+if (["csv", "geojson", "gpx", "kml"].includes(saved.downloadFmt)) el("downloadfmt").value = saved.downloadFmt;
 // Vergleich mit einem Druckflächenmodell (öffentliche Open-Meteo-API).
 // run = Laufbeginn (ms) für einen Einzellauf -- vorbereitet, in der
 // Oberfläche noch nicht wählbar; null = Archiv aus den jüngsten Läufen.
@@ -1008,8 +1011,8 @@ map.on("click", (e) => {
   if (i != null) showIndex(i, null);
 });
 
-// --- CSV --------------------------------------------------------------------
-el("download").addEventListener("click", () => {
+// --- Download (CSV / GeoJSON / GPX / KML) ---------------------------------
+function csvText() {
   const { gps, models } = state.results;
   const keys = resultKeys();
   const head = ["zeit_utc", "gps_lat", "gps_lon", "gps_hoehe_m_nn", "gps_v_ms", "gps_kurs_grad"];
@@ -1029,13 +1032,36 @@ el("download").addEventListener("click", () => {
     }
     rows.push(row.join(","));
   });
-  const blob = new Blob([rows.join("\n") + "\n"], { type: "text/csv" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
+  return rows.join("\n") + "\n";
+}
+
+/** Ergebnis in der neutralen Form für src/diagnose/export.js. */
+function exportData() {
+  const { gps, models, stats } = state.results;
+  return {
+    trackName: state.track.name || "",
+    gps,
+    series: resultKeys().filter((k) => models[k].points.length).map((k) => ({
+      key: series(k).csv, label: series(k).short, color: series(k).color, dash: series(k).dash,
+      source: series(k).legend,
+      points: models[k].points, wind: models[k].wind,
+      status: models[k].status, reason: models[k].reason,
+      belowShare: models[k].belowShare, stats: stats[k],
+    })),
+  };
+}
+
+const CSV_FORMAT = { ext: "csv", type: "text/csv" };
+
+el("download").addEventListener("click", () => {
+  if (!state.results) return;
+  const fmt = el("downloadfmt").value;
+  const f = fmt === "csv" ? CSV_FORMAT : HINDCAST_FORMATS[fmt] ?? CSV_FORMAT;
+  const text = f === CSV_FORMAT ? csvText() : f.build(exportData());
   const base = (state.track.name || "fahrt").replace(/[^\w.-]+/g, "_");
-  a.download = `hindcast_${base}_${new Date(gps[0].tMs).toISOString().slice(0, 10)}.csv`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  const day = new Date(state.results.gps[0].tMs).toISOString().slice(0, 10);
+  saveBlob(text, f.type, `hindcast_${base}_${day}.${f.ext}`);
+  persist();
 });
 
 // --- Datenquelle (wie Vorhersageseite) --------------------------------------

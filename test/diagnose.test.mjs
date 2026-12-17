@@ -3,6 +3,7 @@
 import { computeAlongProfile } from "../src/integrator.js";
 import { detectFlight, diagStats, obsVel, dist, angleDiff } from "../src/diagnose/track.js";
 import { PressureField } from "../src/diagnose/pressurefield.js";
+import { buildHindcastGeoJSON, buildHindcastGPX, buildHindcastKML } from "../src/diagnose/export.js";
 
 const R = 6371000;
 const DEG = 180 / Math.PI;
@@ -160,6 +161,40 @@ function profile(n, dtSec, zOf = () => 1000) {
   });
   check("Druckfl.: Spur läuft durch (Nachladen außerhalb des Korridors)", r.status === "ok" && r.points.at(-1).lon > 11.9);
   check("Druckfl.: kein Gitterpunkt doppelt geladen", points === pf2.points.size, `${points} geladen, ${pf2.points.size} verschieden`);
+}
+
+// --- Export: GeoJSON/GPX/KML aus einem Ergebnis ------------------------------
+{
+  const gps = Array.from({ length: 5 }, (_, i) => ({ lat: 48 + i * 0.01, lon: 11, z: 600 + 10 * i, tMs: Date.UTC(2026, 11, 1, 10, i) }));
+  const pts = gps.slice(0, 4).map((p) => ({ ...p, lon: p.lon + 0.01 }));
+  const data = {
+    trackName: "Fahrt <A&B>",
+    gps,
+    series: [{
+      key: "icon_d2", label: "ICON-D2", color: "#d55181", dash: "10 6", source: "Modellspur ICON-D2",
+      points: pts, wind: gps.map((_, i) => (i === 2 ? null : { spd: 5, dir: 90 })),
+      status: "abgebrochen", reason: "Datenende", belowShare: 0.1234, stats: diagStats(gps.slice(0, 4), pts),
+    }],
+  };
+  const gj = buildHindcastGeoJSON(data);
+  const [g, m, e] = gj.features;
+  check("Export GeoJSON: GPS + Spur + Endpunkt", gj.features.length === 3 && g.properties.kind === "gps_track"
+    && m.properties.kind === "model_track" && e.properties.kind === "model_end");
+  check("Export GeoJSON: Koordinaten mit Höhe, Zeiten je Punkt",
+    m.geometry.coordinates.length === 4 && m.geometry.coordinates[0][2] === 600 && m.properties.times.length === 4);
+  check("Export GeoJSON: Ablage ≈ 744 m (0,01° Länge bei 48° N)",
+    Math.abs(m.properties.separation_m[0] - 744) < 3, `${m.properties.separation_m[0]} m`);
+  check("Export GeoJSON: Wind am GPS-Ort, Lücke als null",
+    m.properties.wind_at_gps_speed_ms.length === 5 && m.properties.wind_at_gps_speed_ms[2] === null);
+  check("Export GeoJSON: als JSON serialisierbar", JSON.parse(JSON.stringify(gj)).features.length === 3);
+  const gpx = buildHindcastGPX(data);
+  check("Export GPX: zwei Tracks, Name escaped", (gpx.match(/<trk>/g) || []).length === 2
+    && gpx.includes("Fahrt &lt;A&amp;B&gt;") && !gpx.includes("<A&B>"));
+  check("Export GPX: Farbe + Abbruch im Namen", gpx.includes("<gpx_style:color>d55181<") && gpx.includes("abgebrochen"));
+  const kml = buildHindcastKML(data);
+  check("Export KML: zwei Placemarks, KML-Farbe aabbggrr",
+    (kml.match(/<Placemark>/g) || []).length === 2 && kml.includes("<color>ff8151d5</color>"));
+  check("Export KML: Höhe absolut", kml.includes("<altitudeMode>absolute</altitudeMode>") && kml.includes("11.000000,48.000000,600"));
 }
 
 if (failures) {

@@ -132,8 +132,6 @@ body.diag.resizing #map { pointer-events: none; }
 .diag #run.running { background: #8a2b22; }
 .diag #progressbar { background: var(--diag-accent); }
 .diag #download {
-  width: 100%;
-  margin-top: 8px;
   color: var(--diag-accent);
   border-color: var(--diag-accent);
 }

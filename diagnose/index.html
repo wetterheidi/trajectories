@@ -99,7 +99,17 @@
         <span class="label">Modell-Windpfeile <span class="hint">(alle 2 min am GPS-Ort)</span></span>
         <input type="checkbox" id="showArrows" checked />
       </label>
-      <button id="download" class="secondary">Ergebnis als CSV herunterladen</button>
+      <div class="label diag-sec">Ergebnis herunterladen
+        <span class="hint">(GeoJSON/GPX/KML: Spuren zum späteren Anzeigen ohne neue Rechnung, CSV: Tabelle)</span></div>
+      <div id="downloadrow">
+        <select id="downloadfmt" aria-label="Downloadformat">
+          <option value="geojson" selected>GeoJSON</option>
+          <option value="gpx">GPX</option>
+          <option value="kml">KML</option>
+          <option value="csv">CSV (Tabelle)</option>
+        </select>
+        <button id="download" class="secondary">Herunterladen</button>
+      </div>
     </div>
 
     <div class="label diag-sec">Einheiten</div>

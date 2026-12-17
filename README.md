@@ -285,7 +285,13 @@ Vorhersage, „→ Vorhersage“ im Kopf des Hindcasts.
   (GPS-Kurs + Driftrichtung je Modell zum Zeitpunkt), Diagramme (Abstand,
   Geschwindigkeit, Richtungsabweichung Δ = Modell-Driftrichtung − GPS-Kurs in
   −180…180° mit ±30°-Band; GPS-Fahrt 1,5–3 m/s blass, darunter ausgeblendet)
-  und CSV-Export aller Punkte.
+  und Download. **GeoJSON/GPX/KML** (`src/diagnose/export.js`) enthalten
+  GPS-Track und Modellspuren mit Höhe (über NN), Zeit und Farbe, um sie später
+  ohne neue Rechnung anzuzeigen – z. B. per GPX auf der Vorhersageseite
+  („Eigene GPX-Tracks“), in Google Earth (KML) oder geojson.io/uMap/QGIS.
+  Die GeoJSON-Spuren tragen zusätzlich Kennzahlen, Status/Abbruchgrund und je
+  Punkt Ablage sowie Modellwind am GPS-Ort; **CSV** ist die Punkttabelle.
+  Die zuletzt gewählte Formatwahl liegt in `localStorage`.
 - **Maussync:** Gemeinsame Größe ist der Index in den GPS-Track (Modellspur-
   Punkt i = GPS-Punkt i). Maus über GPS-Track oder Modellspur (Trefferradius
   20 px, Antippen am Handy) bzw. über einem Diagramm setzt den Zeitschieber;
@@ -296,7 +302,7 @@ Vorhersage, „→ Vorhersage“ im Kopf des Hindcasts.
   (`aspect-ratio`, gedeckelt auf 38 vh). Einheiten für Höhe (m/ft),
   Geschwindigkeit (km/h, m/s, kt) und Strecke (km, NM, mi) über `src/units.js`.
   Ohne eigene Wahl werden die Einheiten der Vorhersageseite übernommen. Die
-  CSV bleibt in SI. Breite und Einheiten liegen in `localStorage`.
+  Exporte bleiben in SI. Breite und Einheiten liegen in `localStorage`.
 
 ## Meteorologik
 
@@ -340,7 +346,8 @@ Vorhersage, „→ Vorhersage“ im Kopf des Hindcasts.
 | `src/geocode.js`, `src/coords.js` | Ortssuche (Photon) und Koordinateneingabe (Dezimal/MGRS) |
 | `src/geoman.js` | Zeichen-/Messwerkzeuge auf der Karte |
 | `src/units.js` | Anzeige-Einheiten (m/ft, km/h/m/s/kt) |
-| `diagnose/index.html`, `src/diagnose/` | Hindcast-Seite: `app.js` (UI), `track.js` (GPX, Start/Landung, Kennzahlen; ohne DOM), `archive.js` (Archivtiefe live), `pressurefield.js` (Vergleichswind auf Druckflächen, öffentliche Open-Meteo-API) |
+| `src/geoexport.js` | Gemeinsame Export-Helfer (GPX-Kopf/-Farben, KML-Farben/-Koordinaten, XML-Escaping, Download) für Vorhersage und Hindcast |
+| `diagnose/index.html`, `src/diagnose/` | Hindcast-Seite: `app.js` (UI), `track.js` (GPX, Start/Landung, Kennzahlen; ohne DOM), `archive.js` (Archivtiefe live), `pressurefield.js` (Vergleichswind auf Druckflächen, öffentliche Open-Meteo-API), `export.js` (GeoJSON/GPX/KML, ohne DOM) |
 | `css/diagnose.css` | Hindcast-Unterschiede zu `css/style.css` (Petrol, Tabelle, Legende) |
 | `src/view3d.js` | 3D-Ansicht (CesiumJS lazy; Re:Earth / Ion / flat; Esri / OSM) |
 | `src/gramet.js` | GRAMET-Querschnitt entlang der aktiven Trajektorie (lazy, Web Component aus `meteokit/gramet`), Dock-Anordnung |
