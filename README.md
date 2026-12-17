@@ -291,6 +291,15 @@ Vorhersage, „→ Vorhersage“ im Kopf des Hindcasts.
   („Eigene GPX-Tracks“), in Google Earth (KML) oder geojson.io/uMap/QGIS.
   Die GeoJSON-Spuren tragen zusätzlich Kennzahlen, Status/Abbruchgrund und je
   Punkt Ablage sowie Modellwind am GPS-Ort; **CSV** ist die Punkttabelle.
+- **Ergebnis wieder laden:** Das Ladefeld nimmt neben GPX auch einen
+  Hindcast-GeoJSON-Export (erkannt an `kind: "gps_track"`, neuere Dateien mit
+  `format: "hindcast-v1"` und `computed_at`). Die Seite zeigt ihn ohne
+  Rechnung genauso an wie ein frisch gerechnetes Ergebnis; Kennzahlen,
+  Diagramme, Kompassrose und Windpfeile entstehen wie sonst aus den Punkten
+  (`parseHindcastGeoJSON` → `drawResults`). Der Track ist dann nur der
+  ausgewertete Abschnitt; „Diagnose berechnen“ rechnet darauf neu, solange
+  das Serverarchiv reicht. Rundung im Export: Lage ~1 m, Höhe 1 m, Wind
+  0,1 m/s / 1°.
   Die zuletzt gewählte Formatwahl liegt in `localStorage`.
 - **Maussync:** Gemeinsame Größe ist der Index in den GPS-Track (Modellspur-
   Punkt i = GPS-Punkt i). Maus über GPS-Track oder Modellspur (Trefferradius
@@ -347,7 +356,7 @@ Vorhersage, „→ Vorhersage“ im Kopf des Hindcasts.
 | `src/geoman.js` | Zeichen-/Messwerkzeuge auf der Karte |
 | `src/units.js` | Anzeige-Einheiten (m/ft, km/h/m/s/kt) |
 | `src/geoexport.js` | Gemeinsame Export-Helfer (GPX-Kopf/-Farben, KML-Farben/-Koordinaten, XML-Escaping, Download) für Vorhersage und Hindcast |
-| `diagnose/index.html`, `src/diagnose/` | Hindcast-Seite: `app.js` (UI), `track.js` (GPX, Start/Landung, Kennzahlen; ohne DOM), `archive.js` (Archivtiefe live), `pressurefield.js` (Vergleichswind auf Druckflächen, öffentliche Open-Meteo-API), `export.js` (GeoJSON/GPX/KML, ohne DOM) |
+| `diagnose/index.html`, `src/diagnose/` | Hindcast-Seite: `app.js` (UI), `track.js` (GPX, Start/Landung, Kennzahlen; ohne DOM), `archive.js` (Archivtiefe live), `pressurefield.js` (Vergleichswind auf Druckflächen, öffentliche Open-Meteo-API), `export.js` (GeoJSON/GPX/KML + Re-Import, ohne DOM) |
 | `css/diagnose.css` | Hindcast-Unterschiede zu `css/style.css` (Petrol, Tabelle, Legende) |
 | `src/view3d.js` | 3D-Ansicht (CesiumJS lazy; Re:Earth / Ion / flat; Esri / OSM) |
 | `src/gramet.js` | GRAMET-Querschnitt entlang der aktiven Trajektorie (lazy, Web Component aus `meteokit/gramet`), Dock-Anordnung |

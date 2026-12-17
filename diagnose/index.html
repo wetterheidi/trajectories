@@ -41,10 +41,11 @@
     </p>
 
     <label id="dropzone" class="diag-drop" for="gpxfile">
-      <span class="label">GPX-Track laden</span>
-      <span class="hint" id="trackinfo">Datei wählen oder hierher ziehen. Der Track bleibt im Browser,
-        an den Server gehen nur Modellgitterpunkte.</span>
-      <input type="file" id="gpxfile" accept=".gpx,application/gpx+xml" />
+      <span class="label">GPX-Track oder Ergebnis laden</span>
+      <span class="hint" id="trackinfo">GPX-Datei wählen oder hierher ziehen. Der Track bleibt im Browser,
+        an den Server gehen nur Modellgitterpunkte. Ein hier heruntergeladenes GeoJSON-Ergebnis
+        wird ohne neue Rechnung angezeigt.</span>
+      <input type="file" id="gpxfile" accept=".gpx,application/gpx+xml,.geojson,.json,application/geo+json" />
     </label>
 
     <div class="grid2">
@@ -100,7 +101,7 @@
         <input type="checkbox" id="showArrows" checked />
       </label>
       <div class="label diag-sec">Ergebnis herunterladen
-        <span class="hint">(GeoJSON/GPX/KML: Spuren zum späteren Anzeigen ohne neue Rechnung, CSV: Tabelle)</span></div>
+        <span class="hint">(GeoJSON lässt sich hier wieder laden; GPX/KML für andere Karten, CSV als Tabelle)</span></div>
       <div id="downloadrow">
         <select id="downloadfmt" aria-label="Downloadformat">
           <option value="geojson" selected>GeoJSON</option>

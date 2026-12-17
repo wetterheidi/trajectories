@@ -3,7 +3,9 @@
 import { computeAlongProfile } from "../src/integrator.js";
 import { detectFlight, diagStats, obsVel, dist, angleDiff } from "../src/diagnose/track.js";
 import { PressureField } from "../src/diagnose/pressurefield.js";
-import { buildHindcastGeoJSON, buildHindcastGPX, buildHindcastKML } from "../src/diagnose/export.js";
+import {
+  buildHindcastGeoJSON, buildHindcastGPX, buildHindcastKML, parseHindcastGeoJSON, isHindcastGeoJSON,
+} from "../src/diagnose/export.js";
 
 const R = 6371000;
 const DEG = 180 / Math.PI;
@@ -194,6 +196,21 @@ function profile(n, dtSec, zOf = () => 1000) {
   const kml = buildHindcastKML(data);
   check("Export KML: zwei Placemarks, KML-Farbe aabbggrr",
     (kml.match(/<Placemark>/g) || []).length === 2 && kml.includes("<color>ff8151d5</color>"));
+  // Re-Import: Datei -> gleiche Daten, Kennzahlen daraus wie vorher.
+  const back = parseHindcastGeoJSON(JSON.parse(JSON.stringify(buildHindcastGeoJSON({ ...data, computedAt: Date.UTC(2026, 11, 2, 8) }))));
+  const sb = back.series[0];
+  check("Import: Name, Rechenzeit, Punktzahlen", back.trackName === "Fahrt <A&B>" && back.computedAt === Date.UTC(2026, 11, 2, 8)
+    && back.gps.length === 5 && sb.points.length === 4 && sb.wind.length === 5);
+  check("Import: Spur-Metadaten", sb.key === "icon_d2" && sb.color === "#d55181" && sb.dash === "10 6"
+    && sb.status === "abgebrochen" && sb.reason === "Datenende" && sb.belowShare === 0.123);
+  check("Import: Wind-Lücke bleibt null, Rest erhalten", sb.wind[2] === null && sb.wind[0].spd === 5 && sb.wind[0].dir === 90);
+  const st0 = diagStats(gps.slice(0, 4), pts), st1 = diagStats(back.gps.slice(0, 4), sb.points);
+  check("Import: Kennzahlen wie vor dem Export (< 2 m)", Math.abs(st0.endSep - st1.endSep) < 2 && Math.abs(st0.meanSep - st1.meanSep) < 2,
+    `${st0.endSep.toFixed(1)} / ${st1.endSep.toFixed(1)} m`);
+  check("Import: fremdes GeoJSON erkannt", !isHindcastGeoJSON({ type: "FeatureCollection", features: [{ properties: { kind: "trajectory" } }] }));
+  let threw = false;
+  try { parseHindcastGeoJSON({ type: "FeatureCollection", features: [gj.features[0]] }); } catch { threw = true; }
+  check("Import: ohne Modellspur abgewiesen", threw);
   check("Export KML: Höhe absolut", kml.includes("<altitudeMode>absolute</altitudeMode>") && kml.includes("11.000000,48.000000,600"));
 }
 

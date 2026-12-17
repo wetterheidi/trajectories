@@ -4,7 +4,7 @@
 // Earth, geojson.io, uMap, QGIS …). Reine Funktionen, in Node testbar.
 //
 // Eingabe (aus state.results in app.js zusammengestellt):
-//   { trackName, gps: [{lat, lon, z, tMs}],
+//   { trackName, computedAt, gps: [{lat, lon, z, tMs}],
 //     series: [{ key, label, color, dash, source, points, wind, status,
 //                reason, belowShare, stats }] }
 // points[i] gehört zum selben Zeitpunkt wie gps[i] (bei Abbruch kürzer),
@@ -33,7 +33,11 @@ function seriesName(s) {
   return `Modellspur ${s.label}${tail}${cut}`;
 }
 
-export function buildHindcastGeoJSON({ trackName, gps, series }) {
+/** Kennung im GeoJSON, an der parseHindcastGeoJSON einen Hindcast-Export
+ *  erkennt (ältere Exporte ohne sie werden an kind gps_track erkannt). */
+export const HINDCAST_FORMAT = "hindcast-v1";
+
+export function buildHindcastGeoJSON({ trackName, computedAt, gps, series }) {
   const features = [];
   const obs = gps.map((_, i) => obsVel(gps, i));
   features.push({
@@ -41,6 +45,9 @@ export function buildHindcastGeoJSON({ trackName, gps, series }) {
     geometry: { type: "LineString", coordinates: gps.map(coord) },
     properties: {
       kind: "gps_track",
+      format: HINDCAST_FORMAT,
+      track_name: trackName || null,
+      computed_at: Number.isFinite(computedAt) ? iso(computedAt) : null,
       label: gpsLabel(trackName),
       start_time: iso(gps[0].tMs),
       end_time: iso(gps.at(-1).tMs),
@@ -149,6 +156,55 @@ export function buildHindcastKML({ trackName, gps, series }) {
   for (const s of series) placemark(seriesName(s), s.color, 3, s.points);
   out.push("  </Document>", "</kml>");
   return out.join("\n");
+}
+
+// --- Re-Import ------------------------------------------------------------
+
+/** Koordinaten + Zeitliste eines LineString-Features -> Punkte {lat, lon, z, tMs}. */
+function linePoints(f, what) {
+  const c = f.geometry?.type === "LineString" ? f.geometry.coordinates : null;
+  const t = f.properties?.times;
+  if (!Array.isArray(c) || !Array.isArray(t) || c.length !== t.length || c.length < 2) {
+    throw new Error(`${what}: Koordinaten oder Zeiten fehlen`);
+  }
+  return c.map((xy, i) => {
+    const tMs = Date.parse(t[i]);
+    const [lon, lat, z] = xy;
+    if (![lon, lat, z, tMs].every(Number.isFinite)) throw new Error(`${what}: Punkt ${i + 1} ohne Lage, Höhe oder Zeit`);
+    return { lat, lon, z, tMs };
+  });
+}
+
+/** Ist das ein Hindcast-Export (und nicht irgendein GeoJSON)? */
+export function isHindcastGeoJSON(obj) {
+  return obj?.type === "FeatureCollection" && Array.isArray(obj.features)
+    && obj.features.some((f) => f?.properties?.kind === "gps_track");
+}
+
+/** Hindcast-Export (GeoJSON-Objekt) zurück in die Form, die der Export
+ *  bekommt -- ohne stats, die rechnet die Seite aus den Punkten neu. */
+export function parseHindcastGeoJSON(obj) {
+  if (!isHindcastGeoJSON(obj)) throw new Error("keine Hindcast-Datei (kein GPS-Track darin)");
+  const gf = obj.features.find((f) => f.properties.kind === "gps_track");
+  const gps = linePoints(gf, "GPS-Track");
+  const gp = gf.properties;
+  const trackName = gp.track_name ?? (gp.label || "").replace(/^GPS-Track\s*/, "");
+  const computedAt = gp.computed_at ? Date.parse(gp.computed_at) : null;
+  const series = [];
+  for (const f of obj.features.filter((x) => x?.properties?.kind === "model_track")) {
+    const p = f.properties;
+    const points = linePoints(f, `Modellspur ${p.label || p.series}`);
+    if (points.length > gps.length) throw new Error(`Modellspur ${p.label}: mehr Punkte als der GPS-Track`);
+    const spd = p.wind_at_gps_speed_ms || [], dir = p.wind_at_gps_drift_deg || [];
+    const wind = gps.map((_, i) => (Number.isFinite(spd[i]) && Number.isFinite(dir[i]) ? { spd: spd[i], dir: dir[i] } : null));
+    series.push({
+      key: p.series, label: p.label || p.series, color: p.color || "#666666", dash: p["stroke-dasharray"] || "6 4",
+      source: p.source || p.label, points, wind, status: p.status || "ok", reason: p.stop_reason ?? null,
+      belowShare: Number.isFinite(p.below_model_ground_share) ? p.below_model_ground_share : 0,
+    });
+  }
+  if (!series.length) throw new Error("keine Modellspur in der Datei");
+  return { trackName, computedAt: Number.isFinite(computedAt) ? computedAt : null, gps, series };
 }
 
 export const HINDCAST_FORMATS = {

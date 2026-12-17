@@ -15,7 +15,7 @@ import {
 } from "../units.js";
 import { probeArchive, bboxCenter } from "./archive.js";
 import { PressureField, PL_MODELS, probePressureModel } from "./pressurefield.js";
-import { HINDCAST_FORMATS } from "./export.js";
+import { HINDCAST_FORMATS, isHindcastGeoJSON, parseHindcastGeoJSON } from "./export.js";
 import { saveBlob } from "../geoexport.js";
 import {
   parseTrackGPX, detectFlight, obsVel, dist, speedDir, diagStats, angleDiff,
@@ -318,8 +318,14 @@ async function loadArchives() {
 // --- Track laden ------------------------------------------------------------
 async function loadFile(file) {
   if (!file) return;
+  const text = await file.text();
+  // Ein früher exportiertes Ergebnis (GeoJSON) statt eines GPX-Tracks?
+  if (/\.(geo)?json$/i.test(file.name) || /^\s*\{/.test(text)) {
+    loadResultFile(file.name, text);
+    return;
+  }
   try {
-    const tr = parseTrackGPX(await file.text());
+    const tr = parseTrackGPX(text);
     state.track = tr;
     state.results = null;
     clearResults();
@@ -345,6 +351,67 @@ async function loadFile(file) {
   } catch (err) {
     setStatus(`GPX nicht lesbar: ${err.message}`, true);
   }
+}
+
+/** Darstellung einer Spur aus einer Ergebnisdatei: bekannte Spuren wie
+ *  gerechnet (Farbe, Muster, Kürzel), unbekannte so, wie die Datei sie nennt. */
+function defFromFile(s) {
+  if (MODEL_STYLE[s.key]) return baseSeries(s.key);
+  const pl = /^pl_(.+)$/.exec(s.key || "");
+  if (pl && PL_MODELS[pl[1]]) return plDef(pl[1]);
+  return {
+    short: s.label, tiny: s.label.slice(0, 6), color: s.color, dash: s.dash,
+    dot: !!pl, legend: s.source || s.label, csv: s.key || "spur",
+  };
+}
+
+/** Exportiertes Hindcast-Ergebnis (GeoJSON) laden und ohne neue Rechnung
+ *  genauso anzeigen wie nach „Diagnose berechnen“. Kennzahlen, Diagramme
+ *  usw. entstehen wie sonst aus den Punkten (drawResults). Der Track ist dann
+ *  nur der ausgewertete Abschnitt; neu rechnen geht, solange das Archiv reicht. */
+function loadResultFile(name, text) {
+  let data;
+  try {
+    const obj = JSON.parse(text);
+    if (!isHindcastGeoJSON(obj)) {
+      throw new Error("kein Hindcast-Export. Geladen werden können GPX-Tracks und hier heruntergeladene GeoJSON-Ergebnisse");
+    }
+    data = parseHindcastGeoJSON(obj);
+  } catch (err) {
+    setStatus(`Datei nicht lesbar: ${err.message}`, true);
+    return;
+  }
+  if (state.running) state.running.abort();
+  const { gps } = data;
+  // Schlüssel je Spur: Modelllevel-Modelle unter ihrem Namen, Druckflächen als "pl".
+  const models = {}, defs = {}, order = [];
+  for (const sr of data.series) {
+    let k = MODEL_STYLE[sr.key] ? sr.key : /^pl_/.test(sr.key || "") ? "pl" : `file_${order.length}`;
+    if (models[k]) k = `file_${order.length}`;
+    order.push(k);
+    defs[k] = defFromFile(sr);
+    models[k] = { points: sr.points, wind: sr.wind, status: sr.status, reason: sr.reason, belowShare: sr.belowShare };
+  }
+  state.track = { name: data.trackName, points: gps, skipped: { noTime: 0, noEle: 0 }, fromFile: true };
+  state.results = null;
+  clearResults();
+  el("tstart").value = toInput(gps[0].tMs);
+  el("tend").value = toInput(Math.ceil(gps.at(-1).tMs / 1000) * 1000);
+  for (const id of ["tstart", "tend"]) {
+    el(id).disabled = false;
+    el(id).min = toInput(gps[0].tMs);
+    el(id).max = toInput(Math.ceil(gps.at(-1).tMs / 1000) * 1000);
+  }
+  el("trackinfo").textContent =
+    `${name} · Ergebnisdatei · ${fmtDate(gps[0].tMs)} · ${gps.length} Punkte`;
+  state.results = { i0: 0, i1: gps.length - 1, gps, models, order, defs, computedAt: data.computedAt, fromFile: true };
+  drawResults();
+  updateFlightHint();
+  renderModelList();
+  probePl();
+  const when = data.computedAt ? ` (Rechnung vom ${fmtDate(data.computedAt)}, ${fmtHM(data.computedAt)} UTC)` : "";
+  setStatus(`Ergebnis aus Datei geladen${when}, ohne neue Rechnung. ` +
+    "„Diagnose berechnen“ rechnet neu, soweit das Serverarchiv die Tage noch hat.");
 }
 
 el("gpxfile").addEventListener("change", (e) => loadFile(e.target.files[0]));
@@ -380,7 +447,7 @@ function updateFlightHint() {
   const zMax = Math.max(...pts.slice(seg.i0, seg.i1 + 1).map((p) => p.z));
   el("flighthint").textContent =
     `${Math.round((b.tMs - a.tMs) / 60000)} min · ${seg.i1 - seg.i0 + 1} Punkte · ` +
-    `max. ${fmtZ(zMax)} · vorbelegt: Start bis Landung`;
+    `max. ${fmtZ(zMax)} · ${state.track.fromFile ? "Abschnitt aus der Ergebnisdatei" : "vorbelegt: Start bis Landung"}`;
 }
 
 for (const id of ["tstart", "tend"]) {
@@ -508,7 +575,7 @@ async function run() {
         ? await runPressure(plState.model, plState.run, gps, ctrl.signal, prog)
         : await runModel(k, gps, ctrl.signal, prog);
     }));
-    state.results = { i0: seg.i0, i1: seg.i1, gps, models: out, order: models, defs };
+    state.results = { i0: seg.i0, i1: seg.i1, gps, models: out, order: models, defs, computedAt: Date.now() };
     drawResults();
     const notes = models.flatMap((k) => {
       const r = out[k], n = [], name = defs[k].short;
@@ -1040,6 +1107,7 @@ function exportData() {
   const { gps, models, stats } = state.results;
   return {
     trackName: state.track.name || "",
+    computedAt: state.results.computedAt,
     gps,
     series: resultKeys().filter((k) => models[k].points.length).map((k) => ({
       key: series(k).csv, label: series(k).short, color: series(k).color, dash: series(k).dash,
