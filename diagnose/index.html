@@ -57,6 +57,12 @@
       </label>
     </div>
     <div class="hint" id="flighthint"></div>
+    <label class="row" id="qnerow">
+      <span class="label">Höhe ist Druckhöhe
+        <span class="hint">(QNE, 1013,25 hPa – z. B. ADS-B)</span></span>
+      <input type="checkbox" id="qne" />
+    </label>
+    <div class="hint" id="qnehint"></div>
 
     <div class="label diag-sec">Modelle <span class="hint">(mehrere = Vergleich)</span></div>
     <div id="modellist"></div>
@@ -141,7 +147,7 @@
       <summary>Verfahren</summary>
       <p class="hint">
         Die Modellspur startet an der Startposition des GPS-Tracks und wird mit dessen
-        Zeitstempeln und GPS-Höhen (über NN) fortgeschrieben, zwischen zwei Trackpunkten
+        Zeitstempeln und GPS-Höhen (über NN, bei Druckhöhe s. u.) fortgeschrieben, zwischen zwei Trackpunkten
         linear in Zeit und Höhe; Lücken über 30 s werden unterteilt. Jeder Schritt läuft
         nach dem Petterssen-Schema, iteriert bis auf 0,1 m.
       </p>
@@ -164,6 +170,17 @@
         Der Unterschied zur Modelllevel-Spur desselben Modells zeigt, was die feinere
         vertikale Auflösung bringt; mit einem anderen Modell wird es ein Modellvergleich.
         „Unter Modellgelände“ heißt bei dieser Spur: unter dem Gelände des Gitterpunkts.
+      </p>
+      <p class="hint">
+        Höhe ist Druckhöhe: ADS-B und Transponder melden keine Höhe über NN, sondern die
+        Höhe in der Standardatmosphäre (1013,25 hPa), in 25-ft-Stufen — die Seite erkennt
+        das an diesen Stufen und setzt das Häkchen selbst. Dann gilt jede Höhe als
+        Druckfläche (Druck der Standardatmosphäre in dieser Höhe), und der Wind kommt von
+        dieser Fläche: bei den Modellleveln über den Modelldruck der Level (in ln p
+        interpoliert), beim Druckflächen-Vergleich zwischen Bodendruck und Druckflächen
+        (ebenfalls in ln p). Bei Hochdruck liegt die echte Höhe sonst leicht 100–200 m
+        über der Druckhöhe; in Windscherung macht das viel Ablage aus. Angezeigt und
+        exportiert wird weiter die Druckhöhe.
       </p>
       <p class="hint">
         Ein Ballon fährt mit dem Wind — die Abweichung der Modellspur ist also der

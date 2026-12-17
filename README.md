@@ -253,11 +253,28 @@ Vorhersage, „→ Vorhersage“ im Kopf des Hindcasts.
   deren Archiv oder Gebiet die Fahrt nicht abdeckt, sind mit Grund ausgegraut.
 - **Rechnung:** derselbe Rechenkern wie die Vorhersage (`WindField`, native
   Gitterpunkte, bilinear/vertikal linear/zeitlich linear). Die Zielhöhe ist die
-  GPS-Höhe über NN zu jedem Zeitpunkt (`computeAlongProfile` in
+  GPS-Höhe über NN (bei Druckhöhe: die Druckfläche, s. u.) zu jedem Zeitpunkt (`computeAlongProfile` in
   `src/integrator.js`): Schritt von Trackpunkt zu Trackpunkt, Lücken auf 30 s
   unterteilt, Petterssen bis 0,1 m konvergiert. Liegt die GPS-Höhe unter dem
   Modellgelände, wird das unterste Modelllevel genommen (Anteil steht im
   Ergebnis), statt abzubrechen.
+- **Höhe ist Druckhöhe (QNE):** ADS-B-/Transponder-Tracks (z. B.
+  `balloon-history`) enthalten keine Höhe über NN, sondern die Druckhöhe der
+  Standardatmosphäre (1013,25 hPa) in 25-ft-Stufen. Die Seite erkennt das an
+  den Höhensprüngen (`looksLikePressureAltitude` in `src/diagnose/track.js`,
+  ≥ 90 % der Sprünge Vielfache von 7,62 m) und setzt das Häkchen „Höhe ist
+  Druckhöhe“ selbst; es lässt sich von Hand umstellen. Dann ist das Ziel je
+  Punkt die Druckfläche p = ISA(Druckhöhe): bei den Modellleveln `WindField`
+  mit `{type: "pressure"}` (Modelldruck der Level, ln p), beim
+  Druckflächen-Vergleich `PressureField.windAt(…, pHpa)` (ln p zwischen
+  Bodendruck und Druckflächen). Liegt die Fläche im Gelände, gilt wie sonst
+  das unterste Level bzw. der 10-m-Wind. Anzeige und Export behalten die
+  Druckhöhe („… Druckhöhe“ statt „… NN“, GeoJSON
+  `altitude_reference: "pressure_altitude"`, GPX/KML-Name „(Höhen =
+  Druckhöhe)“, CSV-Spalte `gps_druckhoehe_m`). Hintergrund: Bei Hochdruck
+  liegt die echte Höhe leicht 100–200 m darüber; bei einer ADS-B-Alpenfahrt
+  am 2026-12-15 (QNH ~1029 hPa, ~1 m/s Scherung je 100 m) sank die
+  Endablage damit von 30/40/55 km auf 14/10/24 km (D2/EU/Global).
 - **Vergleich auf Druckflächen (optional):** Häkchen „10 m + Druckflächen“ und
   Modellwahl (ICON-D2/EU/Global, ECMWF IFS 0,25°, GFS, UKMO, AROME France,
   HARMONIE-AROME, RRFS CONUS und RRFS North America – RRFS erst ab ca.
@@ -290,7 +307,8 @@ Vorhersage, „→ Vorhersage“ im Kopf des Hindcasts.
   ohne neue Rechnung anzuzeigen – z. B. per GPX auf der Vorhersageseite
   („Eigene GPX-Tracks“), in Google Earth (KML) oder geojson.io/uMap/QGIS.
   Die GeoJSON-Spuren tragen zusätzlich Kennzahlen, Status/Abbruchgrund und je
-  Punkt Ablage sowie Modellwind am GPS-Ort; **CSV** ist die Punkttabelle.
+  Punkt Ablage sowie Modellwind am GPS-Ort, der GPS-Track den Höhenbezug
+  (`altitude_reference`); **CSV** ist die Punkttabelle.
 - **Ergebnis wieder laden:** Das Ladefeld nimmt neben GPX auch einen
   Hindcast-GeoJSON-Export (erkannt an `kind: "gps_track"`, neuere Dateien mit
   `format: "hindcast-v1"` und `computed_at`). Die Seite zeigt ihn ohne

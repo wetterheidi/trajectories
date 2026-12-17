@@ -19,6 +19,7 @@ import { HINDCAST_FORMATS, isHindcastGeoJSON, parseHindcastGeoJSON } from "./exp
 import { saveBlob } from "../geoexport.js";
 import {
   parseTrackGPX, detectFlight, obsVel, dist, speedDir, diagStats, angleDiff,
+  looksLikePressureAltitude, pressureAtPressureAltitude,
 } from "./track.js";
 import {
   Chart, LineController, LineElement, PointElement, LinearScale, CategoryScale, Legend, Tooltip,
@@ -81,6 +82,7 @@ const chipClass = (k) => `chip ${series(k).dot ? "dot" : "dash"}`;
 // Tal, Mittelgebirge im Global-Modell) meldet WindField diesen Fehler --
 // hier wird dann das unterste Modelllevel genommen statt abzubrechen.
 const BELOW_GROUND = /Gelände über Zielhöhe/;
+const PRESSURE_BELOW_GROUND = /schneidet das Gelände/;
 
 // --- Einstellungen (nur Komfort) --------------------------------------------
 const STORAGE_KEY = "diagnoseSettings";
@@ -183,7 +185,11 @@ const fromInput = (v) => Date.parse(v.length === 16 ? `${v}:00Z` : `${v}Z`);
 const fmtDist = (m, d = 2) => `${distToDisplay(m).toFixed(d)} ${distUnit()}`;
 const fmtSpd = (ms, sign = false) =>
   `${sign && ms >= 0 ? "+" : ""}${windToDisplay(ms).toFixed(1)} ${windUnit()}`;
-const fmtZ = (m) => `${fmtHeight(m)} NN`;
+// Höhenbezug der angezeigten Höhen: "qne" = Druckhöhe (Standardatmosphäre,
+// z. B. ADS-B), "amsl" = über NN. Nach einer Rechnung der, mit dem gerechnet
+// wurde, sonst der des Häkchens.
+const altRef = () => state.results?.altRef ?? (el("qne").checked ? "qne" : "amsl");
+const fmtZ = (m) => `${fmtHeight(m)} ${altRef() === "qne" ? "Druckhöhe" : "NN"}`;
 
 function setStatus(msg, isError = false) {
   el("status").textContent = msg;
@@ -337,6 +343,7 @@ async function loadFile(file) {
       el(id).min = toInput(tr.points[0].tMs);
       el(id).max = toInput(tr.points.at(-1).tMs);
     }
+    setAltRef(looksLikePressureAltitude(tr.points.slice(i0, i1 + 1)) ? "qne" : "amsl", true);
     const p0 = tr.points[0];
     const skipped = tr.skipped.noTime + tr.skipped.noEle;
     el("trackinfo").textContent =
@@ -393,6 +400,7 @@ function loadResultFile(name, text) {
     models[k] = { points: sr.points, wind: sr.wind, status: sr.status, reason: sr.reason, belowShare: sr.belowShare };
   }
   state.track = { name: data.trackName, points: gps, skipped: { noTime: 0, noEle: 0 }, fromFile: true };
+  setAltRef(data.altRef, false);
   state.results = null;
   clearResults();
   el("tstart").value = toInput(gps[0].tMs);
@@ -404,7 +412,9 @@ function loadResultFile(name, text) {
   }
   el("trackinfo").textContent =
     `${name} · Ergebnisdatei · ${fmtDate(gps[0].tMs)} · ${gps.length} Punkte`;
-  state.results = { i0: 0, i1: gps.length - 1, gps, models, order, defs, computedAt: data.computedAt, fromFile: true };
+  state.results = {
+    i0: 0, i1: gps.length - 1, gps, models, order, defs, computedAt: data.computedAt, altRef: data.altRef, fromFile: true,
+  };
   drawResults();
   updateFlightHint();
   renderModelList();
@@ -425,6 +435,22 @@ for (const target of [el("dropzone"), el("map")]) {
     loadFile(e.dataTransfer.files[0]);
   });
 }
+
+/** Höhenbezug setzen (beim Laden): auto = aus den Daten erkannt. */
+function setAltRef(ref, auto) {
+  el("qne").checked = ref === "qne";
+  el("qnehint").textContent = ref !== "qne" ? ""
+    : auto ? "Erkannt: Höhen in 25-ft-Stufen (ADS-B/Transponder). Gerechnet wird auf der Druckfläche, " +
+      "die zur Druckhöhe gehört, nicht in dieser Höhe über NN."
+      : "Laut Ergebnisdatei mit Druckhöhe gerechnet.";
+}
+
+el("qne").addEventListener("change", () => {
+  el("qnehint").textContent = el("qne").checked
+    ? "Gerechnet wird auf der Druckfläche, die zur Druckhöhe gehört (Standardatmosphäre, 1013,25 hPa)." : "";
+  if (state.results) markStale();
+  else if (state.track) { updateFlightHint(); drawGps(false); }
+});
 
 /** Gewählter Fahrtabschnitt als Indizes in den Track. */
 function segment() {
@@ -557,6 +583,7 @@ async function run() {
   // Darstellung so festhalten, wie gerechnet wurde (Modellwahl kann sich danach ändern).
   const defs = Object.fromEntries(models.map((k) => [k, baseSeries(k)]));
   const gps = state.track.points.slice(seg.i0, seg.i1 + 1);
+  const qne = el("qne").checked;
   const ctrl = new AbortController();
   state.running = ctrl;
   el("run").textContent = "Abbrechen";
@@ -572,10 +599,12 @@ async function run() {
     await Promise.all(models.map(async (k) => {
       const prog = (f) => { frac[k] = f; showFrac(); };
       out[k] = k === "pl"
-        ? await runPressure(plState.model, plState.run, gps, ctrl.signal, prog)
-        : await runModel(k, gps, ctrl.signal, prog);
+        ? await runPressure(plState.model, plState.run, gps, qne, ctrl.signal, prog)
+        : await runModel(k, gps, qne, ctrl.signal, prog);
     }));
-    state.results = { i0: seg.i0, i1: seg.i1, gps, models: out, order: models, defs, computedAt: Date.now() };
+    state.results = {
+      i0: seg.i0, i1: seg.i1, gps, models: out, order: models, defs, computedAt: Date.now(), altRef: qne ? "qne" : "amsl",
+    };
     drawResults();
     const notes = models.flatMap((k) => {
       const r = out[k], n = [], name = defs[k].short;
@@ -599,16 +628,20 @@ async function run() {
   }
 }
 
-/** Modellspur + Modellwind am GPS-Ort für ein Modell. */
-async function runModel(k, gps, signal, onProgress) {
+/** Modellspur + Modellwind am GPS-Ort für ein Modell. qne: Höhen sind
+ *  Druckhöhen -> Wind auf der zugehörigen Druckfläche (Modelldruck p der
+ *  Level, in ln p interpoliert) statt in fester Höhe über NN. */
+async function runModel(k, gps, qne, signal, onProgress) {
   const wf = new WindField(k, { signal });
   const zMax = Math.max(...gps.map((p) => p.z));
-  await wf.init(gps[0].lat, gps[0].lon, zMax, gps[0].tMs, gps.at(-1).tMs, "height");
+  await wf.init(gps[0].lat, gps[0].lon, zMax, gps[0].tMs, gps.at(-1).tMs, qne ? ["height", "pressure"] : "height");
   const count = { n: 0, below: 0 };
   const windAt = async (lat, lon, z, tMs) => {
     count.n++;
-    const r = await wf.windAt(lat, lon, { type: "height", mode: "amsl", value: z }, tMs);
-    if (r.error && BELOW_GROUND.test(r.error)) {
+    const r = qne
+      ? await wf.windAt(lat, lon, { type: "pressure", value: pressureAtPressureAltitude(z) }, tMs)
+      : await wf.windAt(lat, lon, { type: "height", mode: "amsl", value: z }, tMs);
+    if (r.error && (qne ? PRESSURE_BELOW_GROUND : BELOW_GROUND).test(r.error)) {
       count.below++;
       return wf.windAt(lat, lon, { type: "height", mode: "agl", value: 0 }, tMs);
     }
@@ -621,7 +654,7 @@ async function runModel(k, gps, signal, onProgress) {
  *  Korridor entlang des GPS-Tracks in wenigen Anfragen laden (30 % des
  *  Fortschritts), dann rechnen; was die Modellspur außerhalb braucht, lädt
  *  PressureField nach. */
-async function runPressure(model, run, gps, signal, onProgress) {
+async function runPressure(model, run, gps, qne, signal, onProgress) {
   const pf = new PressureField(model, {
     run, signal,
     onWait: (sec) => setStatus(`Open-Meteo-Minutenlimit erreicht – warte ${sec} s und rechne dann weiter …`),
@@ -631,7 +664,7 @@ async function runPressure(model, run, gps, signal, onProgress) {
   const count = { n: 0, below: 0 };
   const windAt = async (lat, lon, z, tMs) => {
     count.n++;
-    const r = await pf.windAt(lat, lon, z, tMs);
+    const r = await pf.windAt(lat, lon, z, tMs, qne ? pressureAtPressureAltitude(z) : null);
     if (r.below) count.below++;
     return r;
   };
@@ -1082,7 +1115,8 @@ map.on("click", (e) => {
 function csvText() {
   const { gps, models } = state.results;
   const keys = resultKeys();
-  const head = ["zeit_utc", "gps_lat", "gps_lon", "gps_hoehe_m_nn", "gps_v_ms", "gps_kurs_grad"];
+  const zCol = state.results.altRef === "qne" ? "gps_druckhoehe_m" : "gps_hoehe_m_nn";
+  const head = ["zeit_utc", "gps_lat", "gps_lon", zCol, "gps_v_ms", "gps_kurs_grad"];
   for (const c of keys.map((k) => series(k).csv)) {
     head.push(`${c}_lat`, `${c}_lon`, `${c}_ablage_m`, `${c}_wind_ms`, `${c}_driftrichtung_grad`);
   }
@@ -1108,6 +1142,7 @@ function exportData() {
   return {
     trackName: state.track.name || "",
     computedAt: state.results.computedAt,
+    altRef: state.results.altRef || "amsl",
     gps,
     series: resultKeys().filter((k) => models[k].points.length).map((k) => ({
       key: series(k).csv, label: series(k).short, color: series(k).color, dash: series(k).dash,

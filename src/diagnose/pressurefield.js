@@ -19,6 +19,8 @@
 // 186 m in den Alpen) -- die werden verworfen. Horizontal bilinear auf einem
 // regelmäßigen Gitter in Modellauflösung (cell_selection=nearest holt je
 // Gitterpunkt die nächste Modellzelle), zeitlich linear zwischen Stunden.
+// Für Druckhöhen-Tracks (ADS-B) gibt windAt mit pHpa den Wind auf einer
+// Druckfläche: deren Höhe je Säule in ln p zwischen Bodendruck und Flächen.
 
 const HIST_API = "https://historical-forecast-api.open-meteo.com";
 const RUN_API = "https://single-runs-api.open-meteo.com";
@@ -254,7 +256,30 @@ export class PressureField {
     return { top: true };
   }
 
-  async windAt(lat, lon, z, tMs) {
+  /** Geometrische Höhe (m NN) der Druckfläche pHpa an einer Gittersäule zur
+   *  Stunde ti: in ln p zwischen Boden (Bodendruck auf Geländehöhe) und den
+   *  Druckflächen über Grund interpoliert. Druck über dem Bodendruck ->
+   *  Geländehöhe (dort gilt der 10-m-Wind) und below. */
+  heightOfPressure(pt, ti, pHpa) {
+    const ps = pt.psfc[ti];
+    if (ps == null || !Number.isFinite(pt.elev)) return null;
+    if (pHpa >= ps) return { z: pt.elev, below: true };
+    let pLo = ps, zLo = pt.elev;
+    for (const l of pt.lev) {
+      const zl = l.z[ti];
+      if (zl == null || l.p >= pLo || zl <= zLo) continue;
+      if (pHpa >= l.p) {
+        const f = Math.log(pLo / pHpa) / Math.log(pLo / l.p);
+        return { z: zLo + f * (zl - zLo), below: false };
+      }
+      pLo = l.p; zLo = zl;
+    }
+    return { top: true };
+  }
+
+  /** Wind in Höhe z (m NN) -- oder, mit pHpa, auf dieser Druckfläche (dann
+   *  wird z ignoriert und die Höhe der Fläche je Säule und Stunde bestimmt). */
+  async windAt(lat, lon, z, tMs, pHpa = null) {
     const g = this.m.grid;
     const [a, b] = this.idx(lat, lon);
     const corners = [[a, b], [a + 1, b], [a, b + 1], [a + 1, b + 1]];
@@ -267,17 +292,28 @@ export class PressureField {
     const tw = (t - times[ti]) / 3600;
     const fy = lat / g - a, fx = lon / g - b;
     const wts = [(1 - fy) * (1 - fx), fy * (1 - fx), (1 - fy) * fx, fy * fx];
-    let U = 0, V = 0, E = 0;
+    let U = 0, V = 0, E = 0, B = 0;
+    const TOP = { error: "über der obersten verfügbaren Druckfläche" };
+    const NODATA = { error: "keine Daten (außerhalb des Modellgebiets?)" };
     for (let k = 0; k < 4; k++) {
       const pt = this.points.get(`${corners[k][0]},${corners[k][1]}`);
-      const c0 = this.column(pt, ti, z), c1 = this.column(pt, ti + 1, z);
-      if (c0?.top || c1?.top) return { error: "über der obersten verfügbaren Druckfläche" };
-      if (!c0 || !c1) return { error: "keine Daten (außerhalb des Modellgebiets?)" };
+      let z0 = z, z1 = z;
+      if (pHpa != null) {
+        const h0 = this.heightOfPressure(pt, ti, pHpa), h1 = this.heightOfPressure(pt, ti + 1, pHpa);
+        if (h0?.top || h1?.top) return TOP;
+        if (!h0 || !h1) return NODATA;
+        z0 = h0.z; z1 = h1.z;
+        B += wts[k] * (h0.below || h1.below ? 1 : 0);
+      }
+      const c0 = this.column(pt, ti, z0), c1 = this.column(pt, ti + 1, z1);
+      if (c0?.top || c1?.top) return TOP;
+      if (!c0 || !c1) return NODATA;
       U += wts[k] * (c0.u + tw * (c1.u - c0.u));
       V += wts[k] * (c0.v + tw * (c1.v - c0.v));
       E += wts[k] * pt.elev;
     }
-    // below: GPS-Höhe unter dem (DEM-)Gelände -- dann gilt der 10-m-Wind.
-    return { u: U, v: V, below: z < E };
+    // below: GPS-Höhe unter dem (DEM-)Gelände bzw. Druckfläche unter dem
+    // Boden (überwiegend) -- dann gilt der 10-m-Wind.
+    return { u: U, v: V, below: pHpa != null ? B > 0.5 : z < E };
   }
 }

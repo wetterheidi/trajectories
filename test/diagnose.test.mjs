@@ -1,7 +1,9 @@
 // Tests für den Hindcast (diagnose/): Rechnen entlang eines Höhen-Zeit-
 // Profils (computeAlongProfile) und die reinen Track-Helfer.
 import { computeAlongProfile } from "../src/integrator.js";
-import { detectFlight, diagStats, obsVel, dist, angleDiff } from "../src/diagnose/track.js";
+import {
+  detectFlight, diagStats, obsVel, dist, angleDiff, looksLikePressureAltitude, pressureAtPressureAltitude,
+} from "../src/diagnose/track.js";
 import { PressureField } from "../src/diagnose/pressurefield.js";
 import {
   buildHindcastGeoJSON, buildHindcastGPX, buildHindcastKML, parseHindcastGeoJSON, isHindcastGeoJSON,
@@ -152,6 +154,14 @@ function profile(n, dtSec, zOf = () => 1000) {
   // 975/1000 hPa liegen unter dem Boden und dürfen nicht mitspielen.
   check("Druckfl.: linear zwischen den Flächen über Grund", Math.abs(mid.u - 4) < 1e-6, `u=${mid.u.toFixed(4)}`);
   check("Druckfl.: über der obersten Fläche -> Fehler", !!(await at(9000)).error);
+  // Druckfläche statt Höhe: Geopotenzial = Standardhöhe, also muss die
+  // Druckfläche zur Druckhöhe 700 m praktisch denselben Wind liefern wie 700 m.
+  const atP = (zPa) => pf.windAt(48.1, 11.5, 0, (t0 + 1800) * 1000, pressureAtPressureAltitude(zPa));
+  const pMid = await atP(700), pBelow = await atP(200);
+  check("Druckfl.: Druckhöhe 700 m ≈ Höhe 700 m", Math.abs(pMid.u - mid.u) < 0.02 && pMid.below === false,
+    `u=${pMid.u.toFixed(4)} statt ${mid.u.toFixed(4)}`);
+  check("Druckfl.: Druckfläche unter dem Boden -> 10-m-Wind, below", pBelow.u === 2 && pBelow.below === true);
+  check("Druckfl.: Druckfläche über der obersten -> Fehler", !!(await atP(9000)).error);
 
   calls = 0; points = 0;
   const pf2 = new PressureField("icon_d2", { fetchImpl: fake });
@@ -163,6 +173,25 @@ function profile(n, dtSec, zOf = () => 1000) {
   });
   check("Druckfl.: Spur läuft durch (Nachladen außerhalb des Korridors)", r.status === "ok" && r.points.at(-1).lon > 11.9);
   check("Druckfl.: kein Gitterpunkt doppelt geladen", points === pf2.points.size, `${points} geladen, ${pf2.points.size} verschieden`);
+}
+
+// --- Druckhöhe (ADS-B) erkennen ----------------------------------------------
+{
+  check("ISA: 1013,25 hPa auf 0 m, ~700 hPa auf 3012 m",
+    Math.abs(pressureAtPressureAltitude(0) - 1013.25) < 1e-9 && Math.abs(pressureAtPressureAltitude(3012) - 700) < 0.2,
+    `${pressureAtPressureAltitude(3012).toFixed(2)} hPa`);
+  // Steigen/Sinken in 25-ft-Stufen wie im ADS-B-Track, auf 0,1 m bzw. 1 m gerundet.
+  let ft = 2900, seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const steps = Array.from({ length: 300 }, () => (ft += 25 * Math.round(4 * rnd() - 1.5)));
+  const pts = (round) => steps.map((f) => ({ z: round(f * 0.3048) }));
+  check("ADS-B erkannt (0,1 m gerundet)", looksLikePressureAltitude(pts((x) => Math.round(x * 10) / 10)));
+  check("ADS-B erkannt (1 m gerundet)", looksLikePressureAltitude(pts(Math.round)));
+  let z = 900;
+  const gpsZ = Array.from({ length: 300 }, () => ({ z: Math.round((z += 6 * rnd() - 2.5) * 10) / 10 }));
+  check("GPS-Höhen nicht als Druckhöhe erkannt", !looksLikePressureAltitude(gpsZ));
+  check("GPS-Höhen in ganzen Metern nicht erkannt", !looksLikePressureAltitude(gpsZ.map((p) => ({ z: Math.round(p.z) }))));
+  check("Zu wenige Höhensprünge: nicht erkannt", !looksLikePressureAltitude(pts((x) => x).slice(0, 10)));
 }
 
 // --- Export: GeoJSON/GPX/KML aus einem Ergebnis ------------------------------
@@ -207,6 +236,12 @@ function profile(n, dtSec, zOf = () => 1000) {
   const st0 = diagStats(gps.slice(0, 4), pts), st1 = diagStats(back.gps.slice(0, 4), sb.points);
   check("Import: Kennzahlen wie vor dem Export (< 2 m)", Math.abs(st0.endSep - st1.endSep) < 2 && Math.abs(st0.meanSep - st1.meanSep) < 2,
     `${st0.endSep.toFixed(1)} / ${st1.endSep.toFixed(1)} m`);
+  check("Import: Höhenbezug ohne Angabe = über NN", back.altRef === "amsl");
+  const backQ = parseHindcastGeoJSON(JSON.parse(JSON.stringify(buildHindcastGeoJSON({ ...data, altRef: "qne" }))));
+  check("Export/Import: Druckhöhe bleibt erhalten", backQ.altRef === "qne"
+    && buildHindcastGeoJSON({ ...data, altRef: "qne" }).features[0].properties.altitude_reference === "pressure_altitude");
+  check("Export GPX/KML: Druckhöhe im Namen", buildHindcastGPX({ ...data, altRef: "qne" }).includes("(Höhen = Druckhöhe)")
+    && buildHindcastKML({ ...data, altRef: "qne" }).includes("(Höhen = Druckhöhe)") && !kml.includes("Druckhöhe"));
   check("Import: fremdes GeoJSON erkannt", !isHindcastGeoJSON({ type: "FeatureCollection", features: [{ properties: { kind: "trajectory" } }] }));
   let threw = false;
   try { parseHindcastGeoJSON({ type: "FeatureCollection", features: [gj.features[0]] }); } catch { threw = true; }

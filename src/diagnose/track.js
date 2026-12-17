@@ -149,3 +149,39 @@ export function diagStats(gps, diag, obs = [], mod = []) {
     meanAbsDir: nD ? sumAbsD / nD : null,
   };
 }
+
+// --- Druckhöhe (QNE) ----------------------------------------------------------
+// ADS-B/Transponder melden die barometrische Druckhöhe: Höhe in der
+// Standardatmosphäre (ICAO, 1013,25 hPa), in 25-ft-Stufen (7,62 m), nicht
+// die Höhe über NN. Bei Hoch- oder Tiefdruck und warmer/kalter Luft liegt
+// die echte Höhe leicht 100–200 m daneben; in starker Windscherung macht das
+// den größten Teil der Ablage aus. Solche Tracks rechnet die Seite deshalb
+// auf der Druckfläche, die zur Druckhöhe gehört.
+
+const FT25 = 7.62;
+
+/** ICAO-Standardatmosphäre (Troposphäre): Druck (hPa) zur Druckhöhe (m). */
+export function pressureAtPressureAltitude(zPa) {
+  return 1013.25 * (1 - 2.25577e-5 * zPa) ** 5.25588;
+}
+
+/**
+ * Sehen die Höhen nach Druckhöhe aus ADS-B/Mode S aus? Merkmal: fast alle
+ * Höhensprünge zwischen aufeinanderfolgenden Punkten sind Vielfache von
+ * 25 ft (auch nach Rundung auf 0,1 oder 1 m). Bei GPS-Höhen passiert das
+ * nur zufällig (gut ein Viertel der Sprünge bei 1-m-Rundung).
+ */
+export function looksLikePressureAltitude(points, { minSteps = 20, share = 0.9 } = {}) {
+  // Auf ganze Meter gerundet summieren sich die Rundungsfehler zweier Punkte
+  // auf bis zu 1 m, auf 0,1 m praktisch nicht.
+  const tol = points.every((p) => Number.isInteger(p.z)) ? 1.05 : 0.6;
+  let n = 0, hit = 0;
+  for (let i = 1; i < points.length; i++) {
+    const d = Math.abs(points[i].z - points[i - 1].z);
+    if (d < 0.05) continue;
+    n++;
+    const k = Math.max(1, Math.round(d / FT25));
+    if (Math.abs(d - k * FT25) <= tol) hit++;
+  }
+  return n >= minSteps && hit / n >= share;
+}

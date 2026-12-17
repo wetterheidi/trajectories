@@ -4,11 +4,14 @@
 // Earth, geojson.io, uMap, QGIS …). Reine Funktionen, in Node testbar.
 //
 // Eingabe (aus state.results in app.js zusammengestellt):
-//   { trackName, computedAt, gps: [{lat, lon, z, tMs}],
+//   { trackName, computedAt, altRef, gps: [{lat, lon, z, tMs}],
 //     series: [{ key, label, color, dash, source, points, wind, status,
 //                reason, belowShare, stats }] }
 // points[i] gehört zum selben Zeitpunkt wie gps[i] (bei Abbruch kürzer),
 // wind[i] = {spd, dir} oder null ist der Modellwind am GPS-Ort.
+// altRef: Höhenbezug von z -- "amsl" (über NN) oder "qne" (Druckhöhe der
+// Standardatmosphäre, z. B. ADS-B); die Höhen werden so exportiert, wie sie im
+// Track standen, der Bezug steht im GeoJSON und im GPX/KML-Namen.
 
 import { xmlEsc, kmlColor, gpxHeader, gpxTrackColor, kmlCoords } from "../geoexport.js";
 import { dist, obsVel } from "./track.js";
@@ -37,7 +40,10 @@ function seriesName(s) {
  *  erkennt (ältere Exporte ohne sie werden an kind gps_track erkannt). */
 export const HINDCAST_FORMAT = "hindcast-v1";
 
-export function buildHindcastGeoJSON({ trackName, computedAt, gps, series }) {
+/** Druckhöhe im Namen kenntlich machen -- GPX/KML haben kein Feld dafür. */
+const refTag = (altRef) => (altRef === "qne" ? " (Höhen = Druckhöhe)" : "");
+
+export function buildHindcastGeoJSON({ trackName, computedAt, altRef = "amsl", gps, series }) {
   const features = [];
   const obs = gps.map((_, i) => obsVel(gps, i));
   features.push({
@@ -48,6 +54,7 @@ export function buildHindcastGeoJSON({ trackName, computedAt, gps, series }) {
       format: HINDCAST_FORMAT,
       track_name: trackName || null,
       computed_at: Number.isFinite(computedAt) ? iso(computedAt) : null,
+      altitude_reference: altRef === "qne" ? "pressure_altitude" : "amsl",
       label: gpsLabel(trackName),
       start_time: iso(gps[0].tMs),
       end_time: iso(gps.at(-1).tMs),
@@ -123,21 +130,22 @@ function gpxTrk(out, name, color, pts) {
 }
 
 /** GPX 1.1 -- GPS-Track und jede Modellspur als eigener <trk> mit Farbe. */
-export function buildHindcastGPX({ trackName, gps, series }) {
-  const out = gpxHeader(`Hindcast ${trackName || ""}`.trim(), iso(gps[0].tMs));
+export function buildHindcastGPX({ trackName, altRef, gps, series }) {
+  const out = gpxHeader(`Hindcast ${trackName || ""}`.trim() + refTag(altRef), iso(gps[0].tMs));
   gpxTrk(out, gpsLabel(trackName), GPS_EXPORT_COLOR, gps);
   for (const s of series) gpxTrk(out, seriesName(s), s.color, s.points);
   out.push("</gpx>");
   return out.join("\n");
 }
 
-/** KML -- GPS-Track und Modellspuren als Placemarks, Höhen absolut (über NN). */
-export function buildHindcastKML({ trackName, gps, series }) {
+/** KML -- GPS-Track und Modellspuren als Placemarks, Höhen absolut (über NN;
+ *  bei Druckhöhe deren Werte, dann um die Abweichung zur echten Höhe daneben). */
+export function buildHindcastKML({ trackName, altRef, gps, series }) {
   const out = [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<kml xmlns="http://www.opengis.net/kml/2.2">',
     "  <Document>",
-    `    <name>${xmlEsc(`Hindcast ${trackName || ""}`.trim())}</name>`,
+    `    <name>${xmlEsc(`Hindcast ${trackName || ""}`.trim() + refTag(altRef))}</name>`,
   ];
   const placemark = (name, color, width, pts) => {
     const { coords, has3d } = kmlCoords(pts);
@@ -190,6 +198,7 @@ export function parseHindcastGeoJSON(obj) {
   const gp = gf.properties;
   const trackName = gp.track_name ?? (gp.label || "").replace(/^GPS-Track\s*/, "");
   const computedAt = gp.computed_at ? Date.parse(gp.computed_at) : null;
+  const altRef = gp.altitude_reference === "pressure_altitude" ? "qne" : "amsl";
   const series = [];
   for (const f of obj.features.filter((x) => x?.properties?.kind === "model_track")) {
     const p = f.properties;
@@ -204,7 +213,7 @@ export function parseHindcastGeoJSON(obj) {
     });
   }
   if (!series.length) throw new Error("keine Modellspur in der Datei");
-  return { trackName, computedAt: Number.isFinite(computedAt) ? computedAt : null, gps, series };
+  return { trackName, computedAt: Number.isFinite(computedAt) ? computedAt : null, altRef, gps, series };
 }
 
 export const HINDCAST_FORMATS = {
