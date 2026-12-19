@@ -63,7 +63,7 @@ die Achse, Doppelklick zeigt alles, „Jetzt“ setzt die aktuelle Uhrzeit (UTC)
 Nach vorn reicht die Achse bis zum Modellhorizont, nach hinten so weit wie
 unter „Einstellungen → Rückblick“ gewählt (1–7 Tage, Default 1).
 
-**Modellläufe vergleichen** (Aufklapper unter der Modellwahl): Ohne Auswahl
+**Modellläufe vergleichen** (Expertenmodus, Aufklapper unter der Modellwahl): Ohne Auswahl
 rechnet die App mit den jüngsten Daten des Servers (Läufe aneinandergesetzt).
 Hier lassen sich stattdessen einzelne Läufe wählen. Ein Lauf: alle Starthöhen
 nur mit diesem Lauf. Mehrere Läufe (höchstens 8): Vergleich an der aktiven
@@ -197,7 +197,8 @@ reiner Wechsel der aktiven Höhe zählt nicht dazu: diese Trajektorie ist ja
 mitgerechnet. Im Live-Modus entfällt der Hinweis, weil dort ohnehin sofort neu
 gerechnet wird.
 
-**Expertenmodus** („Experte“ im Kopf) blendet das Zahlenfeld für die Dauer und
+**Expertenmodus** („Experte“ im Kopf) blendet die
+[Modellläufe](#bedienung), das Zahlenfeld für die Dauer und
 die **Methoden-Häkchen** ein (konstante Höhe, isobar, isentrop, Modell-w
 sobald verfügbar). Mehrere Höhen × eine Methode oder eine Höhe × mehrere
 Methoden — beides zugleich lehnt die App mit Hinweis ab (unlesbar). Bei

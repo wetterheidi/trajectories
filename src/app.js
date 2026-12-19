@@ -735,6 +735,7 @@ function renderRuns() {
   const n = runSel.picked.size;
   el("runscount").textContent = n ? `${n} gewählt` : "";
   el("runsclear").hidden = !n;
+  updateExpertNote();
   const note = el("runsnote");
   if (!runSel.list) {
     note.textContent = runSel.error ? `Läufe nicht abrufbar: ${runSel.error}`
@@ -966,17 +967,21 @@ function applyExpertUI() {
 }
 
 /** Macht im Grundmodus sichtbar, was dort verborgen eingestellt ist -- sonst
- *  rechnete die App stillschweigend mit mehreren Methoden weiter. */
+ *  rechnete die App stillschweigend mit mehreren Methoden oder einem
+ *  bestimmten Modelllauf weiter. */
 function updateExpertNote() {
   const note = el("expertnote");
   const extra = selectedMethods().filter((k) => k !== "height");
-  const show = !el("expertmode").checked && extra.length > 0;
-  note.hidden = !show;
-  if (show) {
+  const active = [];
+  if (extra.length) {
     const names = extra.map((k) => METHODS.find((m) => m.key === k)?.label ?? k);
-    note.textContent =
-      `Zusätzliche Berechnungsarten aktiv: ${names.join(", ")} — im Expertenmodus änderbar.`;
+    active.push(`Zusätzliche Berechnungsarten aktiv: ${names.join(", ")}`);
   }
+  if (runSel.picked.size) {
+    active.push(`Einzelne Modellläufe gewählt: ${[...runSel.picked.keys()].sort((a, b) => b - a).map(fmtRun).join(", ")}`);
+  }
+  note.hidden = el("expertmode").checked || !active.length;
+  note.textContent = active.length ? `${active.join(". ")} — im Expertenmodus änderbar.` : "";
 }
 
 if (saved.expert) el("expertmode").checked = true;
