@@ -123,6 +123,10 @@ body.diag.resizing #map { pointer-events: none; }
 .diag .chip { width: 22px; height: 4px; }
 .chip.dash { background: none !important; border-top: 4px dashed var(--c); height: 0; box-shadow: none; }
 .chip.dot { background: none !important; border-top: 4px dotted var(--c); height: 0; box-shadow: none; }
+.chip.solid { background: none !important; border-top: 4px solid var(--c); height: 0; box-shadow: none; }
+#runsbox { margin: 10px 0 0; }
+.run-model { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.diag .chipbtn { color: var(--diag-accent); }
 #plmodel { width: 100%; margin: 2px 0 4px; }
 
 /* Knöpfe in Petrol statt Blau. */

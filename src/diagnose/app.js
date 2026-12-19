@@ -9,6 +9,7 @@
 import { API_BASE, MODELS } from "../config.js";
 import { getApiSources, onApiSourceChange } from "meteokit/apifetch";
 import { WindField } from "../windfield.js";
+import { listRuns, fmtRun } from "../modelruns.js";
 import { computeAlongProfile } from "../integrator.js";
 import {
   unitState, setUnits, fmtHeight, windToDisplay, windUnit, distToDisplay, distUnit,
@@ -19,7 +20,7 @@ import { HINDCAST_FORMATS, isHindcastGeoJSON, parseHindcastGeoJSON } from "./exp
 import { saveBlob } from "../geoexport.js";
 import {
   parseTrackGPX, detectFlight, obsVel, dist, speedDir, diagStats, angleDiff,
-  looksLikePressureAltitude, pressureAtPressureAltitude,
+  looksLikePressureAltitude, pressureAtPressureAltitude, leadSeries,
 } from "./track.js";
 import {
   Chart, LineController, LineElement, PointElement, LinearScale, CategoryScale, Legend, Tooltip,
@@ -71,13 +72,43 @@ function plDef(model) {
     legend: `Druckflächen ${m.label} (Open-Meteo)`, csv: `pl_${model}`,
   };
 }
+// Einzelne Modellläufe: Schlüssel "icon_d2@<Initialisierung in s>", in Dateien
+// "icon_d2_lauf_20261219T06Z". Farbton = Modell, Helligkeit = Alter des Laufs
+// (dunkel = neu), durchgezogen und dünn im Unterschied zur gestrichelten Spur
+// aus den jüngsten Läufen.
+const runKey = (model, sec) => `${model}@${sec}`;
+const runCsv = (model, sec) => `${model}_lauf_${new Date(sec * 1000).toISOString().slice(0, 13).replace(/-/g, "")}Z`;
+function parseRunKey(k) {
+  let m = /^(icon_\w+?)@(\d+)$/.exec(k || "");
+  if (m && MODELS[m[1]]) return { model: m[1], runSec: +m[2] };
+  m = /^(icon_\w+?)_lauf_(\d{4})(\d\d)(\d\d)T(\d\d)Z$/.exec(k || "");
+  if (m && MODELS[m[1]]) return { model: m[1], runSec: Date.UTC(+m[2], m[3] - 1, +m[4], +m[5]) / 1000 };
+  return null;
+}
+/** Hex-Farbe mit Schwarz (t < 0) bzw. Weiß (t > 0) mischen. */
+function shade(hex, t) {
+  const n = parseInt(hex.slice(1), 16), to = t < 0 ? 0 : 255, a = Math.abs(t);
+  return `#${[n >> 16, (n >> 8) & 255, n & 255]
+    .map((c) => Math.round(c + (to - c) * a).toString(16).padStart(2, "0")).join("")}`;
+}
+/** rank/n: Platz des Laufs unter den gewählten dieses Modells (0 = neuester). */
+function runDef({ model, runSec }, rank = 0, n = 1) {
+  const t = fmtRun(runSec);
+  return {
+    short: `${SHORT[model]} Lauf ${t}`, tiny: `${TINY[model]} ${t.slice(0, 3)}/${t.slice(7, 9)}Z`,
+    color: shade(MODEL_STYLE[model].color, n > 1 ? -0.35 + (0.85 * rank) / (n - 1) : 0),
+    dash: "1 0", solid: true, legend: `Lauf ${t} ${SHORT[model]}`, csv: runCsv(model, runSec), model, runSec,
+  };
+}
 function baseSeries(k) {
+  const run = parseRunKey(k);
+  if (run) return runDef(run);
   if (k === "pl") return plDef(plState.model);
   return { short: SHORT[k], tiny: TINY[k], ...MODEL_STYLE[k], legend: `Modellspur ${SHORT[k]}`, csv: k };
 }
 /** Darstellung einer Spur -- bei vorhandenem Ergebnis so, wie gerechnet. */
 const series = (k) => state.results?.defs?.[k] || baseSeries(k);
-const chipClass = (k) => `chip ${series(k).dot ? "dot" : "dash"}`;
+const chipClass = (k) => `chip ${series(k).dot ? "dot" : series(k).solid ? "solid" : "dash"}`;
 // Bei einer GPS-Höhe unter dem geglätteten Modellgelände (Start/Landung im
 // Tal, Mittelgebirge im Global-Modell) meldet WindField diesen Fehler --
 // hier wird dann das unterste Modelllevel genommen statt abzubrechen.
@@ -147,6 +178,7 @@ function layersOf(k) {
 // --- Zustand ----------------------------------------------------------------
 const state = {
   track: null,      // {name, points:[{tMs,lat,lon,z}]}
+  runs: {},         // key -> [{sec, endSec}] | {error}, passend zum Abschnitt
   archive: {},      // key -> {startSec, endSec} | {error}
   results: null,    // {i0, i1, models: {key: {...}}}
   running: null,    // AbortController
@@ -156,9 +188,10 @@ const selected = new Set(
 );
 if (typeof saved.showArrows === "boolean") el("showArrows").checked = saved.showArrows;
 if (["csv", "geojson", "gpx", "kml"].includes(saved.downloadFmt)) el("downloadfmt").value = saved.downloadFmt;
+const pickedRuns = new Set(); // Schlüssel wie runKey()
 // Vergleich mit einem Druckflächenmodell (öffentliche Open-Meteo-API).
-// run = Laufbeginn (ms) für einen Einzellauf -- vorbereitet, in der
-// Oberfläche noch nicht wählbar; null = Archiv aus den jüngsten Läufen.
+// run = Laufbeginn (ms) für einen Einzellauf -- vorbereitet, für die
+// Druckflächen in der Oberfläche noch nicht wählbar; null = Archiv aus den jüngsten Läufen.
 const plState = {
   on: !!saved.pl?.on,
   model: PL_MODELS[saved.pl?.model] ? saved.pl.model : "icon_eu",
@@ -284,6 +317,127 @@ async function probePl() {
   renderPlRow();
 }
 
+// --- Einzelne Modellläufe ---------------------------------------------------
+// Je Modell die Läufe, die vor Fahrtbeginn gestartet sind und bis zum Ende
+// reichen: Was hätte die Vorhersage 6, 12, 24 h vorher gesagt? Gesucht wird
+// erst, wenn der Bereich aufgeklappt ist (modelruns.js fragt je Termin an).
+let runsProbe = null;
+
+async function loadRuns() {
+  runsProbe?.abort();
+  runsProbe = null;
+  state.runs = {};
+  const seg = segment();
+  if (!seg || !el("runsbox").open) {
+    if (!seg) pickedRuns.clear();
+    renderRunList();
+    return;
+  }
+  const ctrl = runsProbe = new AbortController();
+  const t0 = state.track.points[seg.i0].tMs / 1000, t1 = state.track.points[seg.i1].tMs / 1000;
+  renderRunList();
+  await Promise.all(MODEL_ORDER.map(async (k) => {
+    let res;
+    try {
+      res = (await listRuns(k, { beforeSec: t0, signal: ctrl.signal })).filter((x) => x.endSec >= t1);
+    } catch (err) {
+      if (err.name === "AbortError") return;
+      res = { error: err.message };
+    }
+    if (runsProbe === ctrl) state.runs[k] = res;
+  }));
+  if (runsProbe !== ctrl) return;
+  runsProbe = null;
+  for (const k of [...pickedRuns]) if (!runOf(k)) pickedRuns.delete(k);
+  renderRunList();
+}
+
+/** {model, run} zum Schlüssel, null wenn der Lauf (nicht mehr) passt. */
+function runOf(k) {
+  const p = parseRunKey(k), list = p && state.runs[p.model];
+  const run = Array.isArray(list) ? list.find((x) => x.sec === p.runSec) : null;
+  return run && inModelArea(p.model) ? { model: p.model, run } : null;
+}
+
+/** Gewählte, rechenbare Läufe in fester Reihenfolge: Modell, dann neuester zuerst. */
+function readyRuns() {
+  return MODEL_ORDER.flatMap((m) => (Array.isArray(state.runs[m]) ? state.runs[m] : [])
+    .map((x) => runKey(m, x.sec)).filter((k) => pickedRuns.has(k) && runOf(k)));
+}
+
+function renderRunList() {
+  const box = el("runlist");
+  box.replaceChildren();
+  const seg = segment(), n = pickedRuns.size;
+  el("runscount").textContent = n ? `(${n} gewählt)` : "";
+  const any = MODEL_ORDER.some((k) => state.runs[k]?.length);
+  el("runsnote").textContent = !seg ? "Erst einen Track laden."
+    : runsProbe ? "Suche Läufe auf dem Server …"
+      : any ? "In Klammern: Vorlaufzeit bis Fahrtbeginn. Gezeigt werden nur Läufe, die die ganze Fahrt abdecken."
+        : "Für diese Fahrt liegen keine Einzelläufe mehr auf dem Server.";
+  if (seg && !runsProbe) {
+    const t0 = state.track.points[seg.i0].tMs / 1000;
+    for (const m of MODEL_ORDER) {
+      const list = state.runs[m];
+      if (!list || (!list.error && !list.length)) continue;
+      const head = document.createElement("div");
+      head.className = "run-model";
+      const name = document.createElement("span");
+      name.className = "model-name";
+      name.textContent = SHORT[m];
+      head.append(name);
+      box.append(head);
+      if (list.error || !inModelArea(m)) {
+        const note = document.createElement("span");
+        note.className = "hint";
+        note.textContent = list.error ? "Läufe nicht abrufbar" : "außerhalb des Modellgebiets";
+        head.append(note);
+        continue;
+      }
+      const keys = list.map((x) => runKey(m, x.sec));
+      const all = keys.every((k) => pickedRuns.has(k));
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "chipbtn";
+      btn.textContent = all ? "keine" : "alle";
+      btn.addEventListener("click", () => {
+        for (const k of keys) if (all) pickedRuns.delete(k); else pickedRuns.add(k);
+        renderRunList();
+        markStale();
+      });
+      head.append(btn);
+      for (const x of list) {
+        const k = runKey(m, x.sec);
+        const row = document.createElement("label");
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = pickedRuns.has(k);
+        cb.value = k;
+        cb.addEventListener("change", () => {
+          if (cb.checked) pickedRuns.add(k); else pickedRuns.delete(k);
+          renderRunList();
+          markStale();
+          box.querySelector(`input[value="${k}"]`)?.focus(); // Liste wurde neu gebaut
+        });
+        row.append(cb, `${fmtRun(x.sec)} (${fmtLead(t0 - x.sec)})`);
+        box.append(row);
+      }
+    }
+  }
+  updateRunButton();
+}
+const fmtLead = (sec) => `${(sec / 3600).toFixed(sec < 36000 ? 1 : 0).replace(".", ",")} h`;
+el("runsbox").addEventListener("toggle", () => { if (el("runsbox").open) loadRuns(); });
+
+/** Liegt der gewählte Abschnitt ganz im Modellgebiet? */
+function inModelArea(k) {
+  const seg = segment();
+  if (!seg) return true;
+  const b = MODELS[k].bbox;
+  return state.track.points.slice(seg.i0, seg.i1 + 1)
+    .every((p) => p.lat >= b.latMin && p.lat <= b.latMax && p.lon >= b.lonMin && p.lon <= b.lonMax);
+}
+
 /** Kann das Modell den gewählten Fahrtabschnitt rechnen? */
 function availability(k) {
   const a = state.archive[k];
@@ -292,9 +446,8 @@ function availability(k) {
   const archiveNote = `Archiv ab ${fmtDay(a.startSec * 1000)}`;
   const seg = segment();
   if (!seg) return { ok: true, note: archiveNote };
-  const b = MODELS[k].bbox;
   const pts = state.track.points.slice(seg.i0, seg.i1 + 1);
-  if (!pts.every((p) => p.lat >= b.latMin && p.lat <= b.latMax && p.lon >= b.lonMin && p.lon <= b.lonMax)) {
+  if (!inModelArea(k)) {
     return { ok: false, note: "außerhalb des Modellgebiets" };
   }
   const t0 = pts[0].tMs / 1000, t1 = pts.at(-1).tMs / 1000;
@@ -354,6 +507,7 @@ async function loadFile(file) {
     updateFlightHint();
     renderModelList();
     probePl();
+    loadRuns();
     setStatus("Track geladen. Fahrtabschnitt prüfen und berechnen.");
   } catch (err) {
     setStatus(`GPX nicht lesbar: ${err.message}`, true);
@@ -364,6 +518,8 @@ async function loadFile(file) {
  *  gerechnet (Farbe, Muster, Kürzel), unbekannte so, wie die Datei sie nennt. */
 function defFromFile(s) {
   if (MODEL_STYLE[s.key]) return baseSeries(s.key);
+  const run = parseRunKey(s.key);
+  if (run) return { ...runDef(run), color: s.color };
   const pl = /^pl_(.+)$/.exec(s.key || "");
   if (pl && PL_MODELS[pl[1]]) return plDef(pl[1]);
   return {
@@ -419,6 +575,7 @@ function loadResultFile(name, text) {
   updateFlightHint();
   renderModelList();
   probePl();
+  loadRuns();
   const when = data.computedAt ? ` (Rechnung vom ${fmtDate(data.computedAt)}, ${fmtHM(data.computedAt)} UTC)` : "";
   setStatus(`Ergebnis aus Datei geladen${when}, ohne neue Rechnung. ` +
     "„Diagnose berechnen“ rechnet neu, soweit das Serverarchiv die Tage noch hat.");
@@ -481,6 +638,7 @@ for (const id of ["tstart", "tend"]) {
     updateFlightHint();
     renderModelList();
     probePl();
+    loadRuns();
     drawGps();
     markStale();
   });
@@ -558,7 +716,7 @@ function addTimeMarks(pts, color, layer) {
 function updateRunButton() {
   if (state.running) return;
   const seg = segment();
-  const any = MODEL_ORDER.some((k) => selected.has(k) && availability(k).ok) || plReady();
+  const any = MODEL_ORDER.some((k) => selected.has(k) && availability(k).ok) || plReady() || readyRuns().length > 0;
   el("run").disabled = !(seg && any);
 }
 
@@ -580,8 +738,16 @@ async function run() {
   if (!seg) return;
   const models = MODEL_ORDER.filter((k) => selected.has(k) && availability(k).ok);
   if (plReady()) models.push("pl");
+  const runs = readyRuns();
+  models.push(...runs);
   // Darstellung so festhalten, wie gerechnet wurde (Modellwahl kann sich danach ändern).
   const defs = Object.fromEntries(models.map((k) => [k, baseSeries(k)]));
+  for (const m of MODEL_ORDER) {
+    const own = runs.filter((k) => defs[k].model === m);
+    own.forEach((k, i) => { defs[k] = runDef(defs[k], i, own.length); });
+  }
+  // Nachschlagen vor dem Rechnen: die Liste kann sich währenddessen ändern.
+  const runInfo = Object.fromEntries(runs.map((k) => [k, runOf(k)]));
   const gps = state.track.points.slice(seg.i0, seg.i1 + 1);
   const qne = el("qne").checked;
   const ctrl = new AbortController();
@@ -590,18 +756,25 @@ async function run() {
   el("run").classList.remove("stale");
   el("run").classList.add("running");
   setProgress(0);
-  setStatus(`Lade Modellwind und rechne (${models.map((k) => defs[k].short).join(", ")}) …`);
+  setStatus(`Lade Modellwind und rechne (${models.length > 4 ? `${models.length} Spuren` : models.map((k) => defs[k].short).join(", ")}) …`);
 
   const frac = Object.fromEntries(models.map((k) => [k, 0]));
   const showFrac = () => setProgress(Math.max(0.02, models.reduce((s, k) => s + frac[k], 0) / models.length));
   const out = {};
   try {
-    await Promise.all(models.map(async (k) => {
-      const prog = (f) => { frac[k] = f; showFrac(); };
-      out[k] = k === "pl"
-        ? await runPressure(plState.model, plState.run, gps, qne, ctrl.signal, prog)
-        : await runModel(k, gps, qne, ctrl.signal, prog);
-    }));
+    // Höchstens vier Spuren gleichzeitig: mit vielen Läufen sonst zu viele
+    // parallele Abrufe auf dem Server.
+    const queue = [...models];
+    const worker = async () => {
+      for (let k = queue.shift(); k && !ctrl.signal.aborted; k = queue.shift()) {
+        const key = k, prog = (f) => { frac[key] = f; showFrac(); };
+        out[key] = key === "pl"
+          ? await runPressure(plState.model, plState.run, gps, qne, ctrl.signal, prog)
+          : await runModel(runInfo[key]?.model ?? key, gps, qne, ctrl.signal, prog, runInfo[key]?.run);
+      }
+    };
+    await Promise.all(Array.from({ length: 4 }, worker));
+    if (ctrl.signal.aborted) throw Object.assign(new Error("Abgebrochen"), { name: "AbortError" });
     state.results = {
       i0: seg.i0, i1: seg.i1, gps, models: out, order: models, defs, computedAt: Date.now(), altRef: qne ? "qne" : "amsl",
     };
@@ -617,6 +790,7 @@ async function run() {
     });
     setStatus(`Fertig.${notes.length ? `\n${notes.join("\n")}` : ""}`);
   } catch (err) {
+    ctrl.abort(); // scheitert eine Spur, die übrigen nicht weiterladen lassen
     if (err.name === "AbortError") setStatus("Abgebrochen.");
     else { console.error(err); setStatus(err.message, true); }
   } finally {
@@ -630,9 +804,10 @@ async function run() {
 
 /** Modellspur + Modellwind am GPS-Ort für ein Modell. qne: Höhen sind
  *  Druckhöhen -> Wind auf der zugehörigen Druckfläche (Modelldruck p der
- *  Level, in ln p interpoliert) statt in fester Höhe über NN. */
-async function runModel(k, gps, qne, signal, onProgress) {
-  const wf = new WindField(k, { signal });
+ *  Level, in ln p interpoliert) statt in fester Höhe über NN.
+ *  run: einzelner Modelllauf {sec, endSec}, sonst die jüngsten Läufe. */
+async function runModel(k, gps, qne, signal, onProgress, run = null) {
+  const wf = new WindField(k, { signal, run });
   const zMax = Math.max(...gps.map((p) => p.z));
   await wf.init(gps[0].lat, gps[0].lon, zMax, gps[0].tMs, gps.at(-1).tMs, qne ? ["height", "pressure"] : "height");
   const count = { n: 0, below: 0 };
@@ -696,10 +871,20 @@ async function alongTrack(windAt, count, gps, signal, onProgress) {
 
 // --- Ergebnisse -------------------------------------------------------------
 const charts = {};
+let leadChart = null; // Ablage über Vorlaufzeit, ohne Zeitachse -> nicht in charts
 let cursor = null; // {gps, models:{k: marker}, lines:{k: polyline}}
 
 function clearResults() {
-  for (const ly of Object.values(modelLayers)) { ly.track.clearLayers(); ly.arrows.clearLayers(); }
+  for (const [k, ly] of Object.entries(modelLayers)) {
+    ly.track.clearLayers(); ly.arrows.clearLayers();
+    // Einzelläufe wechseln von Rechnung zu Rechnung -- nicht im Ebenen-Menü sammeln.
+    if (parseRunKey(k) || k.startsWith("file_")) {
+      for (const x of [ly.track, ly.arrows]) { layerControl.removeLayer(x); map.removeLayer(x); }
+      delete modelLayers[k];
+    }
+  }
+  leadChart?.destroy();
+  leadChart = null;
   cursorLayer.clearLayers();
   cursor = null;
   for (const id of Object.keys(charts)) { charts[id].destroy(); delete charts[id]; }
@@ -773,6 +958,8 @@ function renderStats(keys) {
   const s0 = stats[keys[0]];
   const rows = [
     ["Zeitraum", () => `${fmtHM(gps[0].tMs)}–${fmtHM(gps.at(-1).tMs)} UTC (${Math.round(s0.durSec / 60)} min)`, true],
+    ...(keys.some((k) => series(k).runSec != null) ? [["Vorlaufzeit bei Beginn", (s, k) => (series(k).runSec == null
+      ? "–" : fmtLead(gps[0].tMs / 1000 - series(k).runSec))]] : []),
     ["Start → Ende GPS", () => `${fmtDist(s0.directO, 1)} / ${Math.round(s0.brgO)}°`, true],
     ["Start → Ende Modell", (s) => `${fmtDist(s.directD, 1)} / ${Math.round(s.brgD)}°`],
     ["Ablage am Ende", (s) => fmtDist(s.endSep)],
@@ -799,7 +986,10 @@ function drawArrows() {
   const { gps, models } = state.results;
   for (const ly of Object.values(modelLayers)) ly.arrows.clearLayers();
   if (!el("showArrows").checked) return;
-  for (const k of resultKeys()) {
+  // Viele Läufe ergäben am selben GPS-Ort ein Pfeilgestrüpp: ab fünf Spuren
+  // nur noch die der Modelle ohne Einzelläufe.
+  const all = resultKeys();
+  for (const k of all.length > 4 ? all.filter((x) => series(x).runSec == null) : all) {
     const color = series(k).color, layer = layersOf(k).arrows;
     let last = -Infinity;
     gps.forEach((p, i) => {
@@ -834,6 +1024,7 @@ const chartJ = (i) => Math.min(chartIdx.length - 1, Math.round(i / chartStep));
 
 function drawCharts(keys) {
   const { gps, models, obs } = state.results;
+  drawLead(keys);
   // Höchstens ~300 Stützstellen je Diagramm -- mehr sieht man nicht.
   const step = Math.max(1, Math.ceil(gps.length / 300));
   const idx = [];
@@ -876,6 +1067,55 @@ function drawCharts(keys) {
     grid: { color: (c) => (c.tick.value === 0 ? "#8a8984" : "#eeede9") },
   }, [dirBandPlugin], (it) => `${it.dataset.label}: ${it.raw > 0 ? "+" : ""}${it.raw}°` +
     (faint[it.dataIndex] ? " (GPS langsam)" : ""));
+}
+
+/** Ablage der Einzelläufe über ihrer Vorlaufzeit, je Modell eine Linie für
+ *  die Ablage am Ende und (gestrichelt) die mittlere. Ab zwei Läufen. */
+function drawLead(keys) {
+  leadChart?.destroy();
+  leadChart = null;
+  const { gps, models, stats } = state.results;
+  const lead = leadSeries(keys.map((k) => ({
+    model: series(k).model, runSec: series(k).runSec, status: models[k].status, stats: stats[k],
+  })), gps[0].tMs);
+  const show = [...lead.values()].some((p) => p.length > 1);
+  el("leadbox").hidden = !show;
+  if (!show) return;
+  const line = (label, color, pts, key, dash) => ({
+    label, borderColor: color, backgroundColor: color, borderWidth: 2, borderDash: dash, pointRadius: 3.5,
+    data: pts.map((p) => ({ x: +p.leadH.toFixed(2), y: +distToDisplay(p[key]).toFixed(3) })),
+  });
+  leadChart = new Chart(el("chLead"), {
+    type: "line",
+    data: {
+      datasets: [...lead].flatMap(([m, pts]) => [
+        line(`${TINY[m]} Ende`, MODEL_STYLE[m].color, pts, "end", []),
+        line(`${TINY[m]} Mittel`, MODEL_STYLE[m].color, pts, "mean", [5, 4]),
+      ]),
+    },
+    options: {
+      animation: false, responsive: true, maintainAspectRatio: false, interaction: { mode: "nearest", intersect: false },
+      plugins: {
+        legend: { labels: { color: "#3a3935", boxWidth: 14, boxHeight: 2, font: { size: 11 } } },
+        tooltip: {
+          callbacks: {
+            title: (it) => `Lauf ${fmtRun(Math.round(gps[0].tMs / 1000 / 3600 - it[0].parsed.x) * 3600)}`,
+            label: (it) => `${it.dataset.label}: ${it.parsed.y.toFixed(2)} ${distUnit()}`,
+          },
+        },
+      },
+      scales: {
+        x: {
+          type: "linear", min: 0, title: { display: true, text: "Vorlaufzeit bei Fahrtbeginn (h)", color: "#52514e" },
+          ticks: { color: "#52514e" }, grid: { color: "#eeede9" },
+        },
+        y: {
+          beginAtZero: true, title: { display: true, text: distUnit(), color: "#52514e" },
+          ticks: { color: "#52514e" }, grid: { color: "#eeede9" },
+        },
+      },
+    },
+  });
 }
 
 // Graues Band ±30° im Richtungsdiagramm: „passt im Rahmen“.
@@ -1276,4 +1516,5 @@ el("paneltoggle").addEventListener("click", () => {
 });
 
 renderModelList();
+renderRunList();
 loadArchives();

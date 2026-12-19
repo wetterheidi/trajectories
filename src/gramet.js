@@ -234,7 +234,7 @@ function initDock() {
  *  Ebenenschalter und Bereichsumschalter und bricht sonst um. Die X-Achse
  *  zählt verstrichene Zeit ab dem linken Rand; welcher Zeitpunkt das ist,
  *  steht deshalb hier (bei Rückwärtsläufen ist links die Herkunft). */
-function subtitleFor({ run, modelKey, direction, hiddenMethods }, waypoints) {
+function subtitleFor({ run, modelKey, direction, hiddenMethods, hiddenWhat }, waypoints) {
   const t0 = new Date(waypoints[0].t * 1000);
   const t1 = new Date(waypoints[waypoints.length - 1].t * 1000);
   const dm = (d) => `${String(d.getUTCDate()).padStart(2, "0")}.${String(d.getUTCMonth() + 1).padStart(2, "0")}.`;
@@ -248,9 +248,12 @@ function subtitleFor({ run, modelKey, direction, hiddenMethods }, waypoints) {
   // teils deutlich auseinanderlaufenden Läufen soll das nicht unbemerkt
   // bleiben.
   const hidden = hiddenMethods > 0
-    ? ` · +${hiddenMethods} weitere Methode${hiddenMethods > 1 ? "n" : ""} ausgeblendet`
+    ? ` · +${hiddenMethods} ${hiddenWhat} ausgeblendet`
     : "";
-  return `${modelKey.replace("_", "-").toUpperCase()} · ${run.label} · ${dir} · ${span}${hidden}`;
+  // Die Wettersäulen holt meteokit ohne `run`: Pfad aus dem gewählten Lauf,
+  // Wetter aus den jüngsten Daten -- das muss dranstehen.
+  const src = run.runSec ? " · Wetter aus den jüngsten Daten, nicht aus diesem Lauf" : "";
+  return `${modelKey.replace("_", "-").toUpperCase()} · ${run.label} · ${dir} · ${span}${hidden}${src}`;
 }
 
 async function gridFor(run, modelKey, duration, waypoints) {
@@ -274,7 +277,7 @@ async function gridFor(run, modelKey, duration, waypoints) {
 }
 
 /** Panel mit der Cross-Section zum übergebenen Lauf füllen.
- *  `data = { run, modelKey, t0Ms, duration, direction, hiddenMethods }` (s. app.js). */
+ *  `data = { run, modelKey, t0Ms, duration, direction, hiddenMethods, hiddenWhat }` (s. app.js). */
 export async function update(data) {
   const panel = panelEl();
   if (!panel || !data?.run) return;

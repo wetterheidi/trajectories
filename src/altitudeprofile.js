@@ -506,7 +506,7 @@ function render() {
   const host = el("altprofile-body");
   if (!host || !lastData) return;
   applyChrome();
-  const { run, hiddenMethods, metExtras } = lastData;
+  const { run, hiddenMethods, hiddenWhat, metExtras } = lastData;
   const waypoints = lastWaypoints, pos = lastPos;
   const markers = run.r.markers || [];
   const terrainModel = terrainAlongWaypoints(run, lastData.direction);
@@ -601,7 +601,7 @@ function render() {
   // teils deutlich auseinanderlaufenden Läufen soll das nicht unbemerkt
   // bleiben (gleiches Muster wie GRAMETs Untertitel, s. gramet.js `subtitleFor`).
   if (hiddenMethods > 0) {
-    svg.append(text(x.right, 10, `+${hiddenMethods} weitere Methode${hiddenMethods > 1 ? "n" : ""} ausgeblendet`, { anchor: "end", size: 10 }));
+    svg.append(text(x.right, 10, `+${hiddenMethods} ${hiddenWhat} ausgeblendet`, { anchor: "end", size: 10 }));
   }
 
   drawHover(svg, { W, H: bodyBot + axisH, M, x, markers });

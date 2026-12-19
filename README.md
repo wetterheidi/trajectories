@@ -63,6 +63,21 @@ die Achse, Doppelklick zeigt alles, „Jetzt“ setzt die aktuelle Uhrzeit (UTC)
 Nach vorn reicht die Achse bis zum Modellhorizont, nach hinten so weit wie
 unter „Einstellungen → Rückblick“ gewählt (1–7 Tage, Default 1).
 
+**Modellläufe vergleichen** (Aufklapper unter der Modellwahl): Ohne Auswahl
+rechnet die App mit den jüngsten Daten des Servers (Läufe aneinandergesetzt).
+Hier lassen sich stattdessen einzelne Läufe wählen. Ein Lauf: alle Starthöhen
+nur mit diesem Lauf. Mehrere Läufe (höchstens 8): Vergleich an der aktiven
+Höhe, die Farbe kodiert den Lauf; mehrere Methoden zugleich lehnt die App ab.
+Läufe, die die Startzeit nicht abdecken, sind ausgegraut. Gerechnet wird dann
+immer im Browser, weil die Trajektorien-API keine Einzelläufe kennt. Das GRAMET
+zeigt weiter das Wetter aus den jüngsten Daten (steht im Untertitel), der
+Trajektorienverlauf die Werte des gewählten Laufs. GeoJSON-Property: `model_run`.
+Technik (`src/modelruns.js`): `run=` zusammen mit `forecast_hours`
+(start/end_date sind dabei nicht erlaubt). Eine Laufliste bietet der Server
+nicht, sie wird je Termin mit einer kleinen Anfrage sondiert – die
+400-Antworten in der Browser-Konsole gehören dazu. Läufe liegen seit
+2026-12-18 ca. 18 UTC vor; wie lange sie aufgehoben werden, ist noch offen.
+
 **Starthöhen** am senkrechten Höhenbalken: Klick auf eine freie Stelle fügt eine
 Höhe hinzu, Ziehen verschiebt, „ד entfernt, Zahlenfeld bzw. ↑/↓ geben genau
 ein. Höchstens 8 Höhen, die Skala ist unten gespreizt, das Maximum (3–10 km,
@@ -251,6 +266,14 @@ Vorhersage, „→ Vorhersage“ im Kopf des Hindcasts.
   Archiv zurückreicht, fragt die Seite beim Laden **live beim Server** ab
   (unterstes Modelllevel mit `past_days=92`, erste Stunde mit Wert). Modelle,
   deren Archiv oder Gebiet die Fahrt nicht abdeckt, sind mit Grund ausgegraut.
+- **Einzelne Modellläufe (optional):** Aufklapper mit den Läufen je Modell, die
+  vor Fahrtbeginn gestartet sind, die ganze Fahrt abdecken und noch auf dem
+  Server liegen, mit Vorlaufzeit. Jeder Lauf wird eine eigene Spur
+  (durchgezogen, Farbton des Modells, dunkel = neuer Lauf) und eine Spalte in
+  der Tabelle. Ab zwei Läufen eines Modells erscheint das Diagramm „Ablage über
+  der Vorlaufzeit“ (Ende und Mittel, abgebrochene Spuren fehlen). Ab fünf
+  Spuren entfallen die Windpfeile der Läufe. Export-Schlüssel z. B.
+  `icon_d2_lauf_20261219T06Z`, der GeoJSON-Re-Import erkennt sie.
 - **Rechnung:** derselbe Rechenkern wie die Vorhersage (`WindField`, native
   Gitterpunkte, bilinear/vertikal linear/zeitlich linear). Die Zielhöhe ist die
   GPS-Höhe über NN (bei Druckhöhe: die Druckfläche, s. u.) zu jedem Zeitpunkt (`computeAlongProfile` in
@@ -293,9 +316,8 @@ Vorhersage, „→ Vorhersage“ im Kopf des Hindcasts.
   einige hundert. Beim Minutenlimit wartet die Seite 60 s und rechnet weiter,
   beim Stunden-/Tageslimit bricht sie mit Hinweis ab.
   Einzelläufe (`single-runs-api`, `run=` + `forecast_hours`) sind in
-  `PressureField` schon angebunden (Option `run`), in der Oberfläche aber noch
-  nicht wählbar – ebenso wenig für die Modelllevel, deren Server (Stand
-  2026-12) keine Einzelläufe vorhält.
+  `PressureField` schon angebunden (Option `run`), in der Oberfläche für die
+  Druckflächen aber noch nicht wählbar (für die Modelllevel schon, s. o.).
 - **Ergebnis:** Spuren auf der Karte, Zeitschieber mit Ablage je Modell,
   Kennzahlen (Ablage Ende/max./mittel, Verlagerung, Vektor-Windfehler RMS,
   Geschwindigkeits-Bias, mittlerer Richtungsfehler), Kompassrose am Readout

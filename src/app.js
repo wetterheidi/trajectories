@@ -6,6 +6,7 @@ import {
   fetchWithFallback, fetchJsonWithFallback, getApiSources, onApiSourceChange,
 } from "meteokit/apifetch";
 import { WindField } from "./windfield.js";
+import { listRuns, fmtRun } from "./modelruns.js";
 import { computeTrajectory } from "./integrator.js";
 import { xmlEsc, kmlColor, gpxHeader, gpxTrackColor, kmlCoords } from "./geoexport.js";
 import {
@@ -43,6 +44,14 @@ const HAS_URL_START = Number.isFinite(URL_START_LAT) && Number.isFinite(URL_STAR
 /* global L */
 
 const el = (id) => document.getElementById(id);
+// Auswahl einzelner Modellläufe (s. „Modellläufe“ unten). Hier oben, weil
+// apiMode()/isCompareMode() schon beim Modulaufbau gefragt werden.
+const runSel = {
+  list: null,         // [{sec, endSec}] neuester zuerst, null = nicht geladen
+  error: null,
+  seq: 0,
+  picked: new Map(),  // Initialisierung (s) -> Farbe, fest solange gewählt
+};
 // cockpit-Panel ohne Karte: Veröffentlichen an die cockpit-Karte (s. unten)
 let cockpitMap = { publish() {} };
 
@@ -55,7 +64,12 @@ let cockpitMap = { publish() {} };
 // unabhängig vom Modell enger begrenzt.
 const MAX_DURATION_API_H = 72;
 function maxDurationH() {
-  return el("useapi").checked ? MAX_DURATION_API_H : MODELS[el("model").value].maxForecastH;
+  return apiMode() ? MAX_DURATION_API_H : MODELS[el("model").value].maxForecastH;
+}
+// Rechnet der Trajektorien-Dienst? Er kennt keine Einzelläufe -- sobald
+// Modellläufe ausgewählt sind, rechnet der Browser (der Schalter bleibt stehen).
+function apiMode() {
+  return el("useapi").checked && !runSel.picked.size;
 }
 // Das Zeitband (src/timeline.js) wird erst nach dem Wiederherstellen der
 // Einstellungen gebaut; bis dahin laufen die Auffrischungen ins Leere.
@@ -414,7 +428,7 @@ function tickLabel(v) {
 
 function renderBar() {
   const live = el("livemode").checked;
-  const compare = selectedMethods().length > 1;
+  const compare = isCompareMode();
   const cfg = heightSliderCfg();
   const editMax = Math.min(cfg.inputMax, Math.round(heightToDisplay(barMax)));
   const mode = el("refmode").value;
@@ -471,10 +485,15 @@ function renderBar() {
   updateActiveHint();
 }
 
-// Hinweis, welcher Punkt beim Methodenvergleich verglichen wird.
+/** Vergleich an einer Höhe: mehrere Methoden oder mehrere Modellläufe. */
+function isCompareMode() {
+  return selectedMethods().length > 1 || chosenRuns().length > 1;
+}
+
+// Hinweis, welcher Punkt beim Methoden-/Laufvergleich verglichen wird.
 function updateActiveHint() {
   const hint = el("activehint");
-  if (selectedMethods().length <= 1) {
+  if (!isCompareMode()) {
     hint.textContent = "";
     hint.classList.remove("accent");
     return;
@@ -661,6 +680,114 @@ function selectedMethods() {
     .map((c) => c.value);
 }
 
+// --- Modellläufe: einzelne Läufe statt der aneinandergesetzten jüngsten -----
+// Aufgeklappt wird die Liste beim Server erfragt (s. modelruns.js). Ohne
+// Häkchen bleibt alles wie gehabt. Mehrere Läufe = Vergleich am aktiven
+// Höhenpunkt, die Farbe kodiert dann den Lauf.
+
+/** Deckt der Lauf die gewählte Startzeit ab? "" = ja, sonst der Grund. */
+function runGap(run) {
+  const t0 = +el("timeslider").value * 3600;
+  const back = +el("direction").value === -1;
+  if (back ? run.sec >= t0 : run.sec > t0) return "beginnt später";
+  if (back ? run.endSec < t0 : run.endSec <= t0) return "endet vorher";
+  return "";
+}
+
+/** Gewählte Läufe, die die Startzeit abdecken, neuester zuerst. */
+function chosenRuns() {
+  return (runSel.list || []).filter((x) => runSel.picked.has(x.sec) && !runGap(x));
+}
+
+async function loadRuns() {
+  const modelKey = el("model").value;
+  const seq = ++runSel.seq;
+  runSel.list = null;
+  runSel.error = null;
+  renderRuns();
+  let list = null, error = null;
+  try {
+    list = await listRuns(modelKey);
+  } catch (err) {
+    error = err.message;
+  }
+  if (seq !== runSel.seq) return; // Modell wurde inzwischen gewechselt
+  runSel.list = list;
+  runSel.error = error;
+  for (const sec of [...runSel.picked.keys()]) {
+    if (!list?.some((x) => x.sec === sec)) runSel.picked.delete(sec);
+  }
+  onRunsChanged();
+}
+
+function onRunsChanged() {
+  renderRuns();
+  renderBar();
+  syncDurationBounds();
+  syncSliderBounds();
+  updateReachHint();
+  updateSourceInfo();
+}
+
+function renderRuns() {
+  const box = el("runlist");
+  box.replaceChildren();
+  const n = runSel.picked.size;
+  el("runscount").textContent = n ? `${n} gewählt` : "";
+  el("runsclear").hidden = !n;
+  const note = el("runsnote");
+  if (!runSel.list) {
+    note.textContent = runSel.error ? `Läufe nicht abrufbar: ${runSel.error}`
+      : el("runsbox").open ? "Suche Läufe auf dem Server …" : "";
+    return;
+  }
+  note.textContent = !runSel.list.length ? "Für dieses Modell liegen keine Einzelläufe auf dem Server."
+    : n ? "Gerechnet wird im Browser, jeder Lauf nur mit seinen eigenen Daten."
+      : "Ohne Auswahl gelten die jüngsten Daten.";
+  for (const run of runSel.list) {
+    const gap = runGap(run);
+    const color = runSel.picked.get(run.sec);
+    const row = document.createElement("label");
+    row.classList.toggle("off", !!gap);
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = color != null;
+    cb.value = String(run.sec);
+    cb.disabled = color == null && (!!gap || n >= SERIES_COLORS.length);
+    cb.addEventListener("change", () => {
+      if (cb.checked) {
+        const used = new Set(runSel.picked.values());
+        runSel.picked.set(run.sec, SERIES_COLORS.find((c) => !used.has(c)));
+      } else {
+        runSel.picked.delete(run.sec);
+      }
+      onRunsChanged();
+      markStale();
+      box.querySelector(`input[value="${run.sec}"]`)?.focus(); // Liste wurde neu gebaut
+    });
+    const chip = document.createElement("span");
+    chip.className = "chip";
+    chip.style.background = color ?? "transparent";
+    const name = document.createElement("span");
+    name.textContent = fmtRun(run.sec);
+    const info = document.createElement("span");
+    info.className = "hint";
+    info.textContent = gap || `+${Math.round((run.endSec - run.sec) / 3600)} h`;
+    info.title = `Daten bis ${fmtTime(run.endSec * 1000)}`;
+    row.append(cb, chip, name, info);
+    box.append(row);
+  }
+}
+
+el("runsbox").addEventListener("toggle", () => {
+  if (el("runsbox").open) loadRuns(); // Sondierungen sind 10 min gecacht
+});
+el("runsclear").addEventListener("click", () => {
+  runSel.picked.clear();
+  onRunsChanged();
+  markStale();
+});
+
 function debounce(fn, ms) {
   let t;
   return (...args) => {
@@ -826,6 +953,7 @@ if (Array.isArray(saved.methods) && saved.methods.length) {
   }
 }
 applyModeUI();
+renderRuns();
 
 // --- Expertenmodus -----------------------------------------------------------
 // Blendet die Bedienelemente aus, die für den Regelfall (eine Berechnungsart,
@@ -1051,7 +1179,7 @@ function updateSourceInfo() {
   const sources = getApiSources();
   // Mit „API abrufen" rechnet der Trajektorien-Dienst -- dann zählt dessen
   // Host, sonst der Modelllevel-Host der Browser-Rechnung.
-  const useApi = el("useapi").checked;
+  const useApi = apiMode();
   const src = useApi
     ? sources.find((x) => x.key === "trajectory")
     : sources.find((x) => x.key === MODELS[el("model").value]?.apiModel);
@@ -1090,6 +1218,7 @@ async function loadMeta() {
     el("runinfo").textContent = ` · Daten bis ${fmtTime(t1 * 1000)}`;
     updateSourceInfo();
     updateTimeLabel();
+    refreshRunGaps();
     updateReachHint();
     timeline?.refresh();
     el("status").textContent = "";
@@ -1147,7 +1276,7 @@ function updateDirectionLabels() {
 // (MODELS[...].maxForecastH) ab dem Modelllauf.
 function forwardEdgeSec() {
   if (!state.meta) return null;
-  return el("useapi").checked
+  return apiMode()
     ? state.meta.t1
     : state.meta.runInit + MODELS[el("model").value].maxForecastH * 3600;
 }
@@ -1163,6 +1292,7 @@ function syncSliderBounds() {
   slider.max = Math.floor(forwardEdgeSec() / 3600);
   slider.value = Math.min(Math.max(prev, +slider.min), +slider.max);
   updateTimeLabel();
+  refreshRunGaps();
   timeline?.refresh();
 }
 
@@ -1175,11 +1305,16 @@ function updateReachHint() {
   const dur = Math.min(maxDurationH(), Math.max(1, +el("duration").value || 12));
   const t0Ms = +el("timeslider").value * 3600e3;
   const back = dir === -1;
-  const edgeMs = (back ? backEdgeSec() : forwardEdgeSec()) * 1000;
+  // Mit Einzelläufen zählt der, der am kürzesten reicht.
+  const runs = chosenRuns();
+  const edgeMs = 1000 * (runs.length
+    ? (back ? Math.max(...runs.map((x) => x.sec)) : Math.min(...runs.map((x) => x.endSec)))
+    : (back ? backEdgeSec() : forwardEdgeSec()));
   const availH = Math.max(0, (back ? t0Ms - edgeMs : edgeMs - t0Ms) / 3600e3);
   const word = back ? "rückwärts" : "vorwärts";
   if (availH < dur) {
-    box.textContent = `Nur ${Math.floor(availH)} h Daten ${word} (bis ${fmtTime(edgeMs)}) — Trajektorie endet dort.`;
+    box.textContent = `Nur ${Math.floor(availH)} h Daten ${word} (bis ${fmtTime(edgeMs)}) — ` +
+      (runs.length > 1 ? "der kürzeste gewählte Lauf endet dort." : "Trajektorie endet dort.");
     box.classList.add("error");
   } else {
     box.textContent = `${dur} h ${word} bis ${fmtTime(t0Ms + dir * dur * 3600e3)} — innerhalb der Daten.`;
@@ -1189,9 +1324,16 @@ function updateReachHint() {
 
 el("timeslider").addEventListener("input", () => {
   updateTimeLabel();
+  refreshRunGaps();
   updateReachHint();
   markStale();
 });
+/** Startzeit/Richtung geändert: welche Läufe passen noch? */
+function refreshRunGaps() {
+  if (!runSel.list) return;
+  renderRuns();
+  if (runSel.picked.size) renderBar(); // Vergleichsmodus kann kippen
+}
 el("timeslider").addEventListener("change", persist);
 
 // „Jetzt"-Knopf neben der Startzeit: setzt nur den Zeitpunkt, Dauer und
@@ -1209,12 +1351,20 @@ el("nowbtn").addEventListener("click", () => {
 el("duration").addEventListener("input", () => { updateReachHint(); markStale(); });
 el("direction").addEventListener("change", () => {
   updateDirectionLabels();
+  refreshRunGaps();
   updateHeightContext(); // „am Startort"/„am Zielort" hängt an der Richtung
   updateReachHint();
   markStale();
 });
 el("model").addEventListener("change", () => {
   persist();
+  // Läufe gehören zum Modell: Auswahl verwerfen, offene Liste neu laden.
+  runSel.picked.clear();
+  runSel.seq++;
+  runSel.list = null;
+  runSel.error = null;
+  if (el("runsbox").open) loadRuns(); else renderRuns();
+  renderBar();
   syncDurationBounds(); // maxDurationH() hängt vom Modell ab (ICON-D2 48 h, ICON-EU 120 h)
   loadMeta();
   updateWDetection();
@@ -1567,7 +1717,18 @@ async function runTrajectories() {
   // Mehrere Methoden ergeben nur bei genau einer Starthöhe eine lesbare
   // Darstellung (Farbe kodiert dann die Methode statt der Höhe). Verglichen
   // wird am aktiven Balkenpunkt; die übrigen Punkte bleiben erhalten.
-  const compareMode = methods.length > 1;
+  // Für mehrere Modellläufe gilt dasselbe (Farbe kodiert dann den Lauf).
+  // [null] = kein Einzellauf, sondern die jüngsten Daten des Servers.
+  const picked = chosenRuns();
+  if (runSel.picked.size && !picked.length) {
+    return setStatus("Kein gewählter Modelllauf deckt die Startzeit ab.", true);
+  }
+  if (methods.length > 1 && picked.length > 1) {
+    return setStatus("Bitte entweder mehrere Methoden oder mehrere Modellläufe vergleichen, nicht beides zugleich.", true);
+  }
+  const modelRuns = picked.length ? picked : [null];
+  const runCompare = modelRuns.length > 1;
+  const compareMode = methods.length > 1 || runCompare;
   // Pin-Modus: reiner Höhen-Live-Betrieb. Die aktive Höhe rechnet bei jeder
   // Balkenbewegung neu (Scrub), die übrigen Balkenpunkte bleiben als „Pins"
   // stehen. Im Methodenvergleich gibt es keine Pins.
@@ -1601,7 +1762,7 @@ async function runTrajectories() {
   geocode?.recordHistory(lat, lon);
 
   // Optional: Trajectories-HTTP-API statt Browser-Windfeld/Integrator.
-  if (el("useapi").checked) {
+  if (apiMode()) {
     return runTrajectoriesViaApi({
       modelKey, model, lat, lon, methods, compareMode,
       activeHeights, markerIntervalSec, mode, direction, duration, t0Ms,
@@ -1625,7 +1786,10 @@ async function runTrajectories() {
   // Startpunkt) — sonst wären die Pins zu anderen Parametern gerechnet als
   // die aktive Linie.
   const pinSig = [sig, mode, lat, lon].join("|");
-  const scrub = pinMode && canReuse && state.live?.pinSig === pinSig;
+  // Pins gehören zu einem Modelllauf; ein anderer Lauf heißt neu zeichnen. Im
+  // Ergebnis-Cache steckt der Lauf dagegen im Schlüssel (s. computeOne).
+  const scrubSig = `${pinSig}|${modelRuns[0]?.sec ?? ""}`;
+  const scrub = pinMode && canReuse && state.live?.scrubSig === scrubSig;
   // Ergebnis-Cache über volle Neuberechnungen hinweg — unabhängig vom
   // Live-Modus: eine Höhe+Methode bleibt gültig, solange pinSig unverändert
   // ist. So kostet eine am Balken neu hinzugefügte Höhe nur sich selbst,
@@ -1653,48 +1817,60 @@ async function runTrajectories() {
   el("altprofile").hidden = true;
   setStatus("Berechne …");
   const t0 = performance.now();
+  let doneActive = 0;
 
   try {
     // Im Live-Modus das Windfeld über Läufe hinweg behalten, solange die
     // Signatur gleich bleibt und die Höhe ins geladene Levelfenster passt.
-    let wf;
-    if (canReuse) {
-      wf = state.live.wf;
-    } else {
-      // Scrub-Läufe im Live-Modus sind fast immer sehr kurz — der wandernde
-      // Balken lohnt sich nur, wenn tatsächlich ein Windfeld geholt wird.
-      if (!scrub) setProgress("indeterminate");
-      wf = new WindField(modelKey, { wVarPrefix, debug: DEBUG, signal: abortCtrl.signal });
-      const tEnd = t0Ms + direction * duration * 3600e3;
+    // Je Modelllauf ein eigenes Windfeld (Schlüssel: Initialisierung).
+    if (!canReuse) {
       // Das Windfeld deckt immer den ganzen Balken ab (nicht nur die aktuell
       // gewählten Höhen), damit auch später hinzugefügte Höhen bis barMax ohne
       // erneuten Netzwerk-Abruf bedient werden — unabhängig vom Live-Modus.
-      const spanTop = Math.max(barMax, ...activeHeights, ...pinHeights);
-      await wf.init(lat, lon, spanTop, Math.min(t0Ms, tEnd), Math.max(t0Ms, tEnd), methods, metExtras);
-      state.live = { wf, sig, spanTop };
-      if (DEBUG) {
-        console.debug(`[traj] Modell ${modelKey}, Methoden ${methods.join("+")}, ` +
-          `Levelfenster ${wf.levels.at(-1)}–${wf.levels[0]} (${wf.levels.length} Level), ` +
-          `Zeitfenster ${wf.startDate}…${wf.endDate}`);
-      }
+      state.live = { wfs: new Map(), sig, spanTop: Math.max(barMax, ...activeHeights, ...pinHeights) };
     }
-    // Windfeld kann aus einem früheren Lauf (anderer AbortController) stammen
-    // — an das aktuelle Abbruch-Signal koppeln.
-    wf.signal = abortCtrl.signal;
+    const live = state.live;
+    const tEnd = t0Ms + direction * duration * 3600e3;
+    const windFieldFor = async (mRun) => {
+      const key = mRun?.sec ?? null;
+      let wf = live.wfs.get(key);
+      if (!wf) {
+        // Scrub-Läufe im Live-Modus sind fast immer sehr kurz — der wandernde
+        // Balken lohnt sich nur, wenn tatsächlich ein Windfeld geholt wird.
+        if (!scrub && !doneActive) setProgress("indeterminate");
+        wf = new WindField(modelKey, { wVarPrefix, debug: DEBUG, signal: abortCtrl.signal, run: mRun });
+        await wf.init(lat, lon, live.spanTop, Math.min(t0Ms, tEnd), Math.max(t0Ms, tEnd), methods, metExtras);
+        live.wfs.set(key, wf);
+        if (DEBUG) {
+          console.debug(`[traj] Modell ${modelKey}${mRun ? `, Lauf ${fmtRun(mRun.sec)}` : ""}, Methoden ${methods.join("+")}, ` +
+            `Levelfenster ${wf.levels.at(-1)}–${wf.levels[0]} (${wf.levels.length} Level), ` +
+            `Zeitfenster ${wf.startDate}…${wf.endDate}`);
+        }
+      }
+      // Windfeld kann aus einem früheren Lauf (anderer AbortController) stammen
+      // — an das aktuelle Abbruch-Signal koppeln.
+      wf.signal = abortCtrl.signal;
+      return wf;
+    };
     // Aktuelle Pin-Parameter merken (auch bei wiederverwendetem Windfeld), damit
     // der nächste Lauf Scrub gegen genau diesen Stand prüfen kann.
-    if (state.live) state.live.pinSig = pinSig;
+    live.scrubSig = scrubSig;
 
     // Einen Lauf (Höhe × Methode) rechnen — oder aus dem Ergebnis-Cache
     // übernehmen, falls Ort/Zeit/Methode/Modell (pinSig) seit dem letzten
     // Lauf unverändert sind.
-    const computeOne = async (heightM, method) => {
-      const cacheKey = `${heightM}|${method}`;
-      const cached = runCache.get(cacheKey);
-      if (cached) return cached;
+    const styleOf = (heightM, method, mRun) => {
+      if (runCompare) return { color: runSel.picked.get(mRun.sec), dash: null };
       const style = METHODS.find((m) => m.key === method);
-      const color = compareMode ? style.color : colorFor(heightM);
-      const dash = compareMode ? style.dash : null;
+      return compareMode ? { color: style.color, dash: style.dash } : { color: colorFor(heightM), dash: null };
+    };
+    const computeOne = async (heightM, method, mRun) => {
+      const cacheKey = `${heightM}|${method}|${mRun?.sec ?? ""}`;
+      const cached = runCache.get(cacheKey);
+      // Farbe neu setzen: derselbe Lauf kann einmal einzeln (Höhenfarbe) und
+      // einmal im Vergleich (Lauffarbe) gezeigt werden.
+      if (cached) return Object.assign(cached, styleOf(heightM, method, mRun));
+      const wf = await windFieldFor(mRun);
       const { target, label } = await makeTarget(wf, lat, lon, heightM, mode, method, t0Ms);
       const r = await computeTrajectory({
         windAt: wf.windAt.bind(wf),
@@ -1702,7 +1878,18 @@ async function runTrajectories() {
         durationHours: duration, direction, gridMeters: model.gridMeters,
         markerIntervalSec, signal: abortCtrl.signal,
       });
-      const run = { r, color, label, heightM, method, dash };
+      // AGL-Höhe je Marker und Gelände entlang des Pfades aus dem Windfeld
+      // dieses Laufs (Marken-Popup, GeoJSON-Export, Trajektorienverlauf).
+      for (const m of r.markers) {
+        const terr = wf.elevationAt(m.lat, m.lon);
+        m.heightAglM = Number.isFinite(m.z) && Number.isFinite(terr) ? m.z - terr : null;
+      }
+      const run = {
+        r, heightM, method, ...styleOf(heightM, method, mRun),
+        label: mRun ? `${label} · Lauf ${fmtRun(mRun.sec)}` : label,
+        runSec: mRun?.sec ?? null,
+        terrain: r.points.map((p) => wf.elevationAt(p.lat, p.lon)),
+      };
       runCache.set(cacheKey, run);
       return run;
     };
@@ -1715,26 +1902,34 @@ async function runTrajectories() {
       el("results").appendChild(line);
     };
 
-    // Aktive Läufe: entweder mehrere Höhen × eine Methode oder eine Höhe ×
-    // mehrere Methoden (oben abgesichert).
+    // Aktive Läufe: entweder mehrere Höhen × eine Methode × ein Modelllauf
+    // oder eine Höhe × mehrere Methoden bzw. Modellläufe (oben abgesichert).
     const activeRuns = [];
-    const totalActive = activeHeights.length * methods.length;
-    let doneActive = 0;
-    for (const heightM of activeHeights) {
-      for (const method of methods) {
-        const style = METHODS.find((m) => m.key === method);
-        setStatus(`Berechne ${compareMode ? style.label : fmtHeight(heightM)} …`);
-        try {
-          activeRuns.push(await computeOne(heightM, method));
-        } catch (err) {
-          if (isAbort(err)) throw err;
-          reportError(compareMode ? style.label : fmtHeight(heightM),
-            compareMode ? style.color : colorFor(heightM), err);
-        }
-        doneActive++;
-        if (!scrub) setProgress(doneActive / totalActive);
+    const jobs = activeHeights.flatMap((heightM) =>
+      methods.flatMap((method) => modelRuns.map((mRun) => ({ heightM, method, mRun }))));
+    const done = new Array(jobs.length); // Reihenfolge der jobs behalten
+    const runJob = async ({ heightM, method, mRun }, i) => {
+      const name = runCompare ? `Lauf ${fmtRun(mRun.sec)}`
+        : compareMode ? METHODS.find((m) => m.key === method).label : fmtHeight(heightM);
+      setStatus(`Berechne ${name} …`);
+      try {
+        done[i] = await computeOne(heightM, method, mRun);
+      } catch (err) {
+        if (isAbort(err)) throw err;
+        reportError(name, styleOf(heightM, method, mRun).color, err);
       }
-    }
+      doneActive++;
+      if (!scrub) setProgress(doneActive / jobs.length);
+    };
+    // Modellläufe haben je ein eigenes Windfeld und laden daher unabhängig --
+    // bis zu vier gleichzeitig. Höhen/Methoden teilen sich eines und
+    // profitieren nacheinander vom Punkt-Cache.
+    const queue = jobs.map((job, i) => [job, i]);
+    const worker = async () => {
+      for (let q = queue.shift(); q; q = queue.shift()) await runJob(...q);
+    };
+    await Promise.all(Array.from({ length: runCompare ? 4 : 1 }, worker));
+    activeRuns.push(...done.filter(Boolean));
 
     // Pins: aus dem Cache halten, nur fehlende (z. B. gerade deaktivierte)
     // Höhen einmalig mit dem gecachten Windfeld nachrechnen.
@@ -1744,7 +1939,7 @@ async function runTrajectories() {
         let run = state.pinRuns.get(heightM);
         if (!run) {
           try {
-            run = await computeOne(heightM, methods[0]);
+            run = await computeOne(heightM, methods[0], modelRuns[0]);
             state.pinRuns.set(heightM, run);
           } catch (err) {
             if (isAbort(err)) throw err;
@@ -1758,16 +1953,6 @@ async function runTrajectories() {
       // jetzt aktiv).
       for (const m of [...state.pinRuns.keys()]) {
         if (!pinHeights.includes(m)) state.pinRuns.delete(m);
-      }
-    }
-
-    // AGL-Höhe je Marker aus Modellgelände — vor dem Zeichnen, damit sowohl
-    // das Popup ("klicken für Details") als auch der spätere GeoJSON-Export
-    // sie schon in run.r.markers vorfinden.
-    for (const run of [...activeRuns, ...pinRunList]) {
-      for (const m of run.r.markers) {
-        const terr = wf.elevationAt(m.lat, m.lon);
-        m.heightAglM = Number.isFinite(m.z) && Number.isFinite(terr) ? m.z - terr : null;
       }
     }
 
@@ -1799,10 +1984,7 @@ async function runTrajectories() {
     // Vertikalprofil: Modellgelände entlang jedes Pfades aus dem Punkt-Cache.
     // Im Vergleichsmodus als Overlay (ein Streifen, Gelände der Referenz).
     state.altProfile = {
-      runs: runs.map((run) => ({
-        ...run,
-        terrain: run.r.points.map((p) => wf.elevationAt(p.lat, p.lon)),
-      })),
+      runs: runs.map((run) => ({ ...run })),
       t0Ms,
       direction,
       overlay: compareMode,
@@ -2242,6 +2424,16 @@ el("v3d-close").addEventListener("click", hide3D);
 // Querschnitt oben, der alle Läufe nebeneinander zeigt.
 // (`grametMod` ist oben bei den Höhen-Zuständen deklariert, s. dort.)
 
+/** Was an einer Höhe noch vorliegt, aber nicht gezeigt wird ("" = nichts). */
+function hiddenLabel(sameHeight, n) {
+  if (!n) return "";
+  return isRunVariant(sameHeight) ? `weitere${n > 1 ? "" : "r"} ${n > 1 ? "Läufe" : "Lauf"}` : `weitere Methode${n > 1 ? "n" : ""}`;
+}
+
+/** Unterscheiden sich die Läufe einer Höhe im Modelllauf (statt der Methode)? */
+const isRunVariant = (sameHeight) => new Set(sameHeight.map((r) => r.runSec ?? null)).size > 1;
+const variantKey = (r) => `${r.method}|${r.runSec ?? ""}`;
+
 function grametData() {
   const { runs, modelKey, t0Ms, duration, direction } = state.lastRuns;
   // Im Methodenvergleich teilen sich mehrere Läufe eine Höhe — dann der
@@ -2252,7 +2444,8 @@ function grametData() {
   const sameHeight = runs.filter((x) => x.heightM === activeHeight);
   const run = sameHeight[0] ?? runs[0];
   const hiddenMethods = Math.max(sameHeight.length - 1, 0);
-  return { run, modelKey, t0Ms, duration, direction, hiddenMethods };
+  const hiddenWhat = hiddenLabel(sameHeight, hiddenMethods);
+  return { run, modelKey, t0Ms, duration, direction, hiddenMethods, hiddenWhat };
 }
 
 function hideGramet() {
@@ -2331,11 +2524,12 @@ function altProfileData() {
   // oben) -- aber nur, wenn keine Auswahl angeboten wird; die macht die
   // übrigen Methoden schon selbst sichtbar.
   const sameHeight = runs.filter((x) => x.heightM === activeHeight);
-  const picked = sameHeight.find((r) => r.method === altProfileMethodOverride);
+  const picked = sameHeight.find((r) => variantKey(r) === altProfileMethodOverride);
   const run = picked ?? sameHeight[0] ?? runs[0];
   if (!run) return null;
   const hiddenMethods = altProfilePickerVisible(sameHeight) ? 0 : Math.max(sameHeight.length - 1, 0);
-  return { run, t0Ms, direction, hiddenMethods, metExtras: el("metextras").checked };
+  const hiddenWhat = hiddenLabel(sameHeight, hiddenMethods);
+  return { run, t0Ms, direction, hiddenMethods, hiddenWhat, metExtras: el("metextras").checked };
 }
 
 /** Methodenauswahl im Panel-Kopf: nur bei mehreren Methoden an der aktiven
@@ -2348,12 +2542,13 @@ function syncAltProfileMethodSelect() {
   sel.hidden = !show;
   if (!show) return;
   const html = sameHeight
-    .map((r) => `<option value="${r.method}">${METHODS.find((m) => m.key === r.method)?.label ?? r.method}</option>`)
+    .map((r) => `<option value="${variantKey(r)}">${isRunVariant(sameHeight)
+      ? `Lauf ${fmtRun(r.runSec)}` : METHODS.find((m) => m.key === r.method)?.label ?? r.method}</option>`)
     .join("");
   if (sel.innerHTML !== html) sel.innerHTML = html;
-  const current = sameHeight.some((r) => r.method === altProfileMethodOverride)
+  const current = sameHeight.some((r) => variantKey(r) === altProfileMethodOverride)
     ? altProfileMethodOverride
-    : sameHeight[0].method;
+    : variantKey(sameHeight[0]);
   sel.value = current;
 }
 el("altprofile-method").addEventListener("change", (e) => {
@@ -2642,7 +2837,7 @@ function buildGeoJSON({ runs, modelKey, mode, t0Ms, duration, direction }) {
     ? [rd(p.lon), rd(p.lat), Math.round(p.z)]
     : [rd(p.lon), rd(p.lat)];
   const features = [];
-  for (const { r, color, label, heightM, method } of runs) {
+  for (const { r, color, label, heightM, method, runSec } of runs) {
     features.push({
       type: "Feature",
       geometry: { type: "LineString", coordinates: r.points.map(coord) },
@@ -2653,6 +2848,7 @@ function buildGeoJSON({ runs, modelKey, mode, t0Ms, duration, direction }) {
         height_reference: mode,
         vertical_motion: method,
         model: modelKey,
+        model_run: runSec ? iso(runSec * 1000) : null,
         direction: direction > 0 ? "forward" : "backward",
         start_time: iso(t0Ms),
         end_time: iso(r.points.at(-1).tMs),

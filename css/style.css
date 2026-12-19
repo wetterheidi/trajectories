@@ -358,6 +358,14 @@ input[type="range"] { width: 100%; margin: 4px 0 8px; }
 #methodlist label { display: flex; align-items: center; gap: 6px; cursor: pointer; padding: 2px 0; }
 #methodlist label.off { color: var(--wh-text-3, #9c9b95); }
 
+/* Einzelne Modellläufe (auch auf der Hindcast-Seite genutzt). */
+#runsbox { margin: 4px 0; }
+#runsbox summary { cursor: pointer; font-weight: 600; }
+#runlist { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 10px; margin: 4px 0; max-height: 190px; overflow-y: auto; }
+#runlist label { display: flex; align-items: center; gap: 6px; cursor: pointer; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#runlist label.off { color: var(--wh-text-3, #9c9b95); cursor: default; }
+#runlist .hint { margin-left: auto; }
+
 .chip { width: 18px; height: 5px; border-radius: 2px; box-shadow: 0 0 0 1px #fff; flex: none; }
 
 /* Höhenbalken: vertikale Skala 0…10 km, Höhenpunkte per Klick/Ziehen. */
@@ -431,7 +439,7 @@ input[type="range"] { width: 100%; margin: 4px 0 8px; }
 .bar-rm:hover { color: var(--wh-bad, #b3261e); }
 
 #activehint { min-height: 1.2em; margin-top: 6px; }
-#activehint.accent { color: var(--wh-accent, #1c5cab); font-weight: 600; }
+#activehint.accent { color: var(--wh-accent, #1c5cab); font-weight: 600; margin-bottom: 8px; }
 #heighthint { min-height: 1.2em; margin: -6px 0 8px; }
 #heighthint.error { color: var(--wh-bad, #b3261e); font-weight: 600; }
 #reachhint { min-height: 1.2em; margin: -2px 0 6px; }

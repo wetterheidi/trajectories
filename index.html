@@ -50,6 +50,14 @@
       </span>
     </label>
     <div class="hint mono" id="model-run-hint" hidden></div>
+    <!-- Einzelne Modellläufe (src/modelruns.js); Liste wird erst beim
+         Aufklappen vom Server erfragt. -->
+    <details id="runsbox">
+      <summary>Modellläufe vergleichen <span id="runscount" class="hint"></span></summary>
+      <div id="runlist"></div>
+      <div class="hint" id="runsnote"></div>
+      <button id="runsclear" type="button" class="chipbtn" hidden>Auswahl aufheben</button>
+    </details>
 
     <div class="row">
       <span class="label" id="pointlabel">Startpunkt</span>

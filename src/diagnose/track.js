@@ -185,3 +185,18 @@ export function looksLikePressureAltitude(points, { minSteps = 20, share = 0.9 }
   }
   return n >= minSteps && hit / n >= share;
 }
+
+/** Punkte fürs Diagramm „Ablage über Vorlaufzeit“: je Modell die Einzelläufe
+ *  mit Vorlaufzeit bei Fahrtbeginn (h) und Ablage (m), kürzeste Vorlaufzeit
+ *  zuerst. Abgebrochene Spuren zählen nicht -- ihre Ablage gilt nur bis zum
+ *  Abbruch. items: [{model, runSec, status, stats}] */
+export function leadSeries(items, startMs) {
+  const byModel = new Map();
+  for (const { model, runSec, status, stats } of items) {
+    if (runSec == null || status !== "ok") continue;
+    if (!byModel.has(model)) byModel.set(model, []);
+    byModel.get(model).push({ leadH: (startMs / 1000 - runSec) / 3600, end: stats.endSep, mean: stats.meanSep });
+  }
+  for (const pts of byModel.values()) pts.sort((a, b) => a.leadH - b.leadH);
+  return byModel;
+}

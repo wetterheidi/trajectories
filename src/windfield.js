@@ -1,5 +1,6 @@
 import { API_BASES, MODELS } from "./config.js";
 import { fetchWithFallback } from "meteokit/apifetch";
+import { runParam } from "./modelruns.js";
 
 const KMH_TO_MS = 1 / 3.6;
 const MAX_POINTS_PER_REQUEST = 10;
@@ -17,7 +18,7 @@ const KAPPA = 0.2854; // R/cp trockene Luft
  *   {type:"z3d",      value: m AMSL}                3D mit Modell-w
  */
 export class WindField {
-  constructor(modelKey, { fetchImpl, wVarPrefix = null, debug = false, signal = null } = {}) {
+  constructor(modelKey, { fetchImpl, wVarPrefix = null, debug = false, signal = null, run = null } = {}) {
     this.model = MODELS[modelKey];
     if (!this.model) throw new Error(`Unbekanntes Modell: ${modelKey}`);
     this.modelKey = modelKey;
@@ -25,6 +26,10 @@ export class WindField {
     this.wVarPrefix = wVarPrefix; // z. B. "vertical_velocity", sobald verfügbar
     this.debug = debug; // Konsolen-Monitor: loggt jeden Interpolationsaufruf
     this.signal = signal; // AbortSignal: bricht laufende Windfeld-Requests ab
+    // Einzelner Modelllauf {sec, endSec} (s. modelruns.js); null = jüngste
+    // Läufe aneinandergesetzt (Serverstandard).
+    this.run = run;
+    this.forecastHours = null;
     this.points = new Map();
     this.levels = null;
     this.times = null;
@@ -103,6 +108,14 @@ export class WindField {
     const d1 = new Date(Math.max(tMinMs, tMaxMs) + 3600e3);
     this.startDate = d0.toISOString().slice(0, 10);
     this.endDate = d1.toISOString().slice(0, 10);
+
+    if (this.run) {
+      // Nie über das Laufende hinaus: dort kämen null-Werte statt eines
+      // sauberen Endes der Zeitreihe („Ende des Datenzeitraums“).
+      const avail = (this.run.endSec - this.run.sec) / 3600 + 1;
+      const want = Math.ceil(Math.max(tMinMs, tMaxMs) / 3600e3 - this.run.sec / 3600) + 2;
+      this.forecastHours = Math.max(2, Math.min(avail, want));
+    }
 
     const vars = [];
     for (let l = 1; l <= n; l++) vars.push(`height_agl_level${l}`);
@@ -245,7 +258,7 @@ export class WindField {
         const resp = await fetchWithFallback(API_BASES, pathAndQuery, {
           fetchImpl: this.fetch, signal: this.signal, sourceKey: this.modelKey,
         });
-        if (!resp.ok && resp.status >= 500 && i < attempts - 1) {
+        if ((resp.status >= 500 || resp.status === 429) && i < attempts - 1) {
           await sleep(delayMs * (i + 1));
           continue;
         }
@@ -269,8 +282,9 @@ export class WindField {
       hourly: vars.join(","),
       models: this.model.apiModel,
       timeformat: "unixtime",
-      start_date: this.startDate,
-      end_date: this.endDate,
+      ...(this.run
+        ? { run: runParam(this.run.sec), forecast_hours: String(this.forecastHours) }
+        : { start_date: this.startDate, end_date: this.endDate }),
       cell_selection: "nearest",
     });
     const resp = await this.fetchWithRetry(`/v1/forecast?${params}`);

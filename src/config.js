@@ -34,6 +34,9 @@ export const MODELS = {
     // Reale DWD-Vorhersagereichweite; begrenzt den Zeitschieber im
     // clientseitigen Rechenmodus (s. maxDurationH() in app.js).
     maxForecastH: 48,
+    // Einzelläufe (src/modelruns.js): Abstand und längste Reichweite.
+    runStepH: 3,
+    maxRunH: 48,
   },
   icon_eu: {
     apiModel: "icon_eu",
@@ -44,6 +47,8 @@ export const MODELS = {
     nLevels: 74,
     bbox: { latMin: 29.5, latMax: 70.5, lonMin: -23.5, lonMax: 62.5 },
     maxForecastH: 120,
+    runStepH: 3,
+    maxRunH: 120,
   },
   // Open-Meteo regridded das icosaedrische ICON-Global-Gitter (~13 km) auf
   // ein reguläres 0,125°-Raster (wie meteokit/config). bbox global -- an der
@@ -59,6 +64,8 @@ export const MODELS = {
     // 00/12-UTC-Läufe rechnen 180 h, 06/18 UTC nur 120 h; Open-Meteo füllt
     // mit dem vorigen langen Lauf auf -- ab jedem Lauf sind so 174 h sicher.
     maxForecastH: 174,
+    runStepH: 6,
+    maxRunH: 180,
   },
 };
 

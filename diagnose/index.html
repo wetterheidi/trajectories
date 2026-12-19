@@ -68,6 +68,12 @@
     <div id="modellist"></div>
     <div class="hint mono" id="archivehint">Prüfe Datenarchiv auf dem Server …</div>
 
+    <details id="runsbox">
+      <summary>Einzelne Modellläufe <span id="runscount" class="hint"></span></summary>
+      <div id="runlist"></div>
+      <div class="hint" id="runsnote"></div>
+    </details>
+
     <div class="label diag-sec">Vergleich auf Druckflächen
       <span class="hint">(öffentliche Open-Meteo-API, auch andere Modelle)</span></div>
     <label class="model-row" id="plrow">
@@ -96,6 +102,11 @@
 
       <div class="label diag-sec">Abstand Modellspur ↔ GPS</div>
       <div class="diag-chart"><canvas id="chSep" role="img" aria-label="Abstand zwischen Modellspur und GPS-Track über die Zeit"></canvas></div>
+      <div id="leadbox" hidden>
+        <div class="label diag-sec">Ablage über der Vorlaufzeit
+          <span class="hint">(ein Punkt je Modelllauf)</span></div>
+        <div class="diag-chart"><canvas id="chLead" role="img" aria-label="Ablage der einzelnen Modellläufe über ihrer Vorlaufzeit"></canvas></div>
+      </div>
       <div class="label diag-sec">Geschwindigkeit: GPS über Grund vs. Modellwind</div>
       <div class="diag-chart"><canvas id="chSpd" role="img" aria-label="Geschwindigkeit GPS und Modellwind über die Zeit"></canvas></div>
       <div class="label diag-sec">Richtungsabweichung: Modell-Driftrichtung − GPS-Kurs
@@ -158,6 +169,14 @@
         Rechenkern wie auf der Vorhersageseite. Liegt die GPS-Höhe unter dem
         (geglätteten) Modellgelände, wird das unterste Modelllevel verwendet; der Anteil
         solcher Schritte steht im Ergebnis.
+      </p>
+      <p class="hint">
+        Einzelne Modellläufe (optional): Die Modelle oben rechnen mit den jeweils jüngsten
+        Läufen aneinandergesetzt, also mit sehr kurzer Vorlaufzeit. Ein einzelner Lauf
+        zeigt dagegen, was die Vorhersage Stunden oder Tage vor der Fahrt ergeben hätte —
+        gleiche Rechnung, aber nur mit den Daten dieses Laufs. Wählbar sind die Läufe, die
+        vor Fahrtbeginn gestartet sind, bis zum Ende der Fahrt reichen und noch auf dem
+        Server liegen. Im Diagramm „Ablage über der Vorlaufzeit“ fehlen abgebrochene Spuren.
       </p>
       <p class="hint">
         Vergleich auf Druckflächen (optional): gleiche Rechnung, aber mit dem Wind, den
