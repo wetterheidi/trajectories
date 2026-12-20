@@ -8,7 +8,7 @@ const root = fileURLToPath(new URL(".", import.meta.url));
 // npm legt dafür einen Symlink in node_modules an, das Ziel liegt also
 // außerhalb des Projekt-Roots (daher `server.fs.allow` unten). Voraussetzung:
 // beide Repos nebeneinander ausgecheckt, auch beim VPS-Build.
-// Der App-Code importiert ausschließlich über `meteokit/…` (nur in src/gramet.js).
+// Der App-Code importiert ausschließlich über `meteokit/…`.
 const meteokit = fileURLToPath(new URL("../meteokit", import.meta.url));
 
 /** Default base `/` for local `npm run dev` / `npm run build`.

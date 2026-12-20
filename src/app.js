@@ -18,6 +18,7 @@ import * as cursorSync from "./cursorsync.js";
 import { initGeoman } from "./geoman.js";
 import { createTimeline } from "./timeline.js";
 import { createAirspaceOverlay } from "meteokit/airspace";
+import { sleetMetar } from "meteokit/precipphase";
 import { initCockpitSync, initCockpitPrefs } from "./cockpitSync.js";
 import { initThemeToggle } from "./themeToggle.js";
 import { initCockpitMap } from "./cockpitMap.js";
@@ -1542,6 +1543,8 @@ function runsFromApiGeoJSON(gj, { mode, modelKey, direction, duration, t0Ms, com
             p: mp.pressure_hpa,
             clc: mp.cloud_cover_pct,
             ww: mp.weather_code,
+            t2m: mp.temperature_2m_c,
+            rh2m: mp.relative_humidity_2m_pct,
           }
           : null;
         return {
@@ -2119,7 +2122,7 @@ function markerPopupHtml(m, label) {
     Number.isFinite(m.met.rh) ? `RH: ${Math.round(m.met.rh)} %` : null,
     Number.isFinite(m.met.p) ? `p: ${m.met.p.toFixed(0)} hPa` : null,
     Number.isFinite(m.met.clc) ? `Bedeckung: ${Math.round(m.met.clc)} %` : null,
-    Number.isFinite(m.met.ww) ? `WW: ${fmtWw(m.met.ww)}` : null,
+    Number.isFinite(m.met.ww) ? `WW: ${fmtWw(m.met)}` : null,
     `${m.lat.toFixed(4)}°N ${m.lon.toFixed(4)}°E`,
   ];
   return `<div class="marker-tip">${rows.filter(Boolean).join("<br>")}</div>`;
@@ -2890,6 +2893,11 @@ function buildGeoJSON({ runs, modelKey, mode, t0Ms, duration, direction }) {
             pressure_hpa: round1(m.met.p),
             cloud_cover_pct: Number.isFinite(m.met.clc) ? Math.round(m.met.clc) : null,
             weather_code: Number.isFinite(m.met.ww) ? m.met.ww : null,
+            // Am Boden unter der Marke: damit ist Schneeregen nachvollziehbar
+            ...(Number.isFinite(m.met.t2m) && Number.isFinite(m.met.rh2m) ? {
+              temperature_2m_c: round1(m.met.t2m),
+              relative_humidity_2m_pct: Math.round(m.met.rh2m),
+            } : {}),
           } : {}),
         },
       });
@@ -2972,8 +2980,12 @@ const WW_METAR = {
   96: "TSGR", 99: "+TSGR",
 };
 
-function fmtWw(code) {
-  return WW_METAR[code] ?? `WW ${code}`;
+/** Kürzel samt Schneeregen (T/RH in 2 m, meteokit/precipphase); weicht es vom
+ *  Modellcode ab, steht dessen Kürzel dahinter. */
+function fmtWw(met) {
+  const fromCode = WW_METAR[met.ww] ?? `WW ${met.ww}`;
+  const wx = sleetMetar(fromCode, met.ww, met);
+  return wx === fromCode ? wx : `${wx} (Modell: ${fromCode})`;
 }
 
 function setStatus(msg, isError = false) {

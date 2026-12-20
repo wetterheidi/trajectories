@@ -10,7 +10,7 @@
  * bibliothek `meteokit` anfassen (die andere ist `gramet.js`) — importiert
  * NICHT `<gramet-panel>` (der schwere Webkomponenten-Bundle bleibt GRAMETs
  * Lazy-Load vorbehalten), sondern nur die generischen, komponentenfreien
- * Bausteine `meteokit/windbarb`, `meteokit/wwsymbols` und `fetchTerrainProfile`/
+ * Bausteine `meteokit/windbarb`, `meteokit/wwsymbols`, `meteokit/precipphase` und `fetchTerrainProfile`/
  * `posOfPath` aus `meteokit/gramet`.
  *
  * Reines SVG + kleine DOM-Steuerelemente im Kopf, kein Web-Component-Shadow-
@@ -19,6 +19,7 @@
 
 import { placeWindBarb, CHART_BARB_SIZE } from "meteokit/windbarb";
 import { placeWxSymbol, wmoWeatherCodeToWx } from "meteokit/wwsymbols";
+import { sleetMetar } from "meteokit/precipphase";
 import { fetchTerrainProfile, posOfPath } from "meteokit/gramet";
 import { fmtHeight, heightToDisplay, heightFromDisplay, heightUnit, fmtWind, unitState } from "./units.js";
 import { waypointsFromRun } from "./pathgeo.js";
@@ -773,7 +774,9 @@ function drawWwRow(svg, yr, { markers, x, M }) {
   // größeren Symbole bei dicht stehenden Marken überlappen.
   let nextPx = M.l;
   for (const m of markers) {
-    const wx = Number.isFinite(m.met?.ww) ? wmoWeatherCodeToWx(m.met.ww) : null;
+    // Schneeregen aus T/RH in 2 m (nicht m.met.t: das gilt in Flughöhe)
+    const wx = Number.isFinite(m.met?.ww)
+      ? sleetMetar(wmoWeatherCodeToWx(m.met.ww), m.met.ww, m.met) : null;
     if (!wx) continue;
     const px = sxOf(m);
     if (px < nextPx || px > x.right) continue;

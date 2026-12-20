@@ -16,7 +16,7 @@ Zwei Seiten aus einem Build:
 ```bash
 npm install
 npm run dev        # Entwicklungsserver (Vite)
-npm test           # Integrator-, Bodenprüf- und Hindcast-Tests (synthetisch, offline)
+npm test           # Integrator-, Bodenprüf-, Hindcast-, Modelllauf- und Bodenwetter-Tests (synthetisch, offline)
 npm run test:live  # Live-Test gegen den Server
 npm run deploy     # Build → https://trajectories.wetterheidi.de (Pförtner)
 npm run deploy:vps # Build → https://vps.mah.priv.at/trajectories/ (Caddy Basic Auth)
@@ -223,9 +223,15 @@ Offene Zusatzansichten laufen mit.
   Magnus-Formel (über Wasser) berechnet — bewusst nicht die dew_point-Variable
   der API (Eis-Sättigung). Opt-in, weil die Abrufe damit etwa doppelt so groß
   werden.
+  Das WW-Symbol (Trajektorienverlauf) und das Kürzel im Popup zeigen auch
+  Schneeregen, den der ICON-Wettercode nicht kennt: abgeleitet aus Code, T und
+  RH in 2 m unter der Marke (`meteokit/precipphase`, Koistinen & Saltikoff
+  1998). Weicht es vom Code ab, nennt das Popup auch den („-RASN (Modell:
+  -RA)“). Der Export behält den Code und enthält die 2-m-Werte
+  (`temperature_2m_c`, `relative_humidity_2m_pct`).
   Liefert der Trajektorien-Server Bewölkung und WW nicht (lokaler
-  OM-Datensatz ohne `cloud_cover`/`weather_code`), holt die App beide an den
-  Zeitmarken nach (`src/metfill.js`, nächster Gitterpunkt). Ebenso die
+  OM-Datensatz ohne `cloud_cover`/`weather_code`), holt die App beide samt
+  T und RH in 2 m an den Zeitmarken nach (`src/metfill.js`, nächster Gitterpunkt). Ebenso die
   Vertikalgeschwindigkeit w, sobald die Modelllevel-API sie anbietet (auch
   ohne Zusatzparameter, wie im Browser-Rechenweg).
 - *Lineal-Maximum* und *Rückblick* (s. o.).
@@ -403,11 +409,11 @@ Vorhersage, „→ Vorhersage“ im Kopf des Hindcasts.
 | `src/gramet.js` | GRAMET-Querschnitt entlang der aktiven Trajektorie (lazy, Web Component aus `meteokit/gramet`), Dock-Anordnung |
 | `src/cockpitMap.js` | cockpit-Panel ohne Karte (`?nomap=1`): veröffentlicht Läufe, GPX-Tracks und Cursor an die cockpit-Karte (`meteokit/layers`) |
 | `src/cursorsync.js` | Gemeinsame Positionsanzeige Karte ↔ GRAMET / Trajektorienverlauf (hält die eine Wegpunktliste, die alle benutzen) |
-| `test/` | Offline-Tests (Kreisschluss, Umkehrbarkeit, Bodenprüfung, Hindcast) + Live-Smoke-Test |
+| `test/` | Offline-Tests (Kreisschluss, Umkehrbarkeit, Bodenprüfung, Hindcast, Modellläufe, Bodenwetter/Schneeregen) + Live-Smoke-Test |
 
 `meteokit/*` wird importiert von `config.js`, `windfield.js`, `app.js`,
-`gramet.js`, `altitudeprofile.js` und `diagnose/` (Hosts, Host-Fallback,
-GRAMET, Lufträume).
+`metfill.js`, `gramet.js`, `altitudeprofile.js` und `diagnose/` (Hosts,
+Host-Fallback, GRAMET, Schneeregen, Lufträume).
 
 Levelzählung der API: N=1 oberstes Level, N=65 (D2), N=74 (EU) bzw. N=120 (Global) unterstes
 (~10 m AGL). Windvariablen kommen in km/h und werden intern in m/s geführt.

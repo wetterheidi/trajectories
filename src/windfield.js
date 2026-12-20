@@ -146,8 +146,10 @@ export class WindField {
       if (this.needs.met) vars.push(`cloud_cover_level${l}`);
       if (this.needs.w) vars.push(`${this.wVarPrefix}_level${l}`);
     }
-    // weather_code (WW) ist ein reines Bodenfeld ohne Level-Suffix.
-    if (this.needs.met) vars.push("weather_code");
+    // weather_code (WW) ist ein reines Bodenfeld ohne Level-Suffix; T und RH
+    // in 2 m dazu für Schneeregen, den der ICON-Code nicht kennt
+    // (meteokit/precipphase).
+    if (this.needs.met) vars.push("weather_code", "temperature_2m", "relative_humidity_2m");
     return vars;
   }
 
@@ -229,6 +231,8 @@ export class WindField {
       rh: this.needs.met ? [] : null,
       clc: this.needs.met ? [] : null,
       ww: this.needs.met ? toArray(r.weather_code, T, 1) : null,
+      t2m: this.needs.met ? toArray(r.temperature_2m, T, 1) : null,
+      rh2m: this.needs.met ? toArray(r.relative_humidity_2m, T, 1) : null,
     };
     for (let k = 0; k < L; k++) {
       const l = this.levels[k];
@@ -374,7 +378,7 @@ export class WindField {
       met = {
         t: tC, td: dewpointC(Q, P, tC, RH), rh, p: P,
         clc: Number.isFinite(CLC) ? CLC : null,
-        ww: this.weatherCodeAt(weights, tt),
+        ...this.groundWeatherAt(weights, tt),
       };
     }
     if (dbg) {
@@ -434,14 +438,17 @@ export class WindField {
 
   /** WMO-Wettercode am Boden — eine Kategorie, keine physikalische Größe,
    *  daher nächster Gitterpunkt und nächste Stunde statt bilinearer/zeitlicher
-   *  Mittelung wie bei den stetigen Feldern. */
-  weatherCodeAt(weights, tt) {
+   *  Mittelung wie bei den stetigen Feldern. T (°C) und RH (%) in 2 m gelten
+   *  für denselben Punkt und Termin: Sie entscheiden zusammen mit dem Code
+   *  über Schneeregen. */
+  groundWeatherAt(weights, tt) {
     const [, a, b] = weights.reduce((best, w) => (w[0] > best[0] ? w : best));
     const p = this.points.get(this.key(a, b));
-    if (!p || !p.ww) return null;
+    if (!p || !p.ww) return { ww: null, t2m: null, rh2m: null };
     const ti = Math.min(tt.ti + (tt.tw >= 0.5 ? 1 : 0), p.ww.length - 1);
-    const v = p.ww[ti];
-    return Number.isFinite(v) ? Math.round(v) : null;
+    const at = (arr) => (Number.isFinite(arr[ti]) ? arr[ti] : null);
+    const ww = at(p.ww);
+    return { ww: ww == null ? null : Math.round(ww), t2m: at(p.t2m), rh2m: at(p.rh2m) };
   }
 
   /** Modell-Geländehöhe (bilinear) aus dem Cache — nur für Positionen, an

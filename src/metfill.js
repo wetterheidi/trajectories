@@ -15,7 +15,9 @@
  * Ecken – an Zeitmarken genügt das, und es hält die Abrufe klein.
  * - CLC: linear in der Höhe über Grund zwischen den Modellleveln und linear
  *   zwischen den Stundenterminen.
- * - WW: nächste Stunde (Kategorie, nicht mitteln).
+ * - WW: nächste Stunde (Kategorie, nicht mitteln), dazu T und RH in 2 m
+ *   desselben Termins für Schneeregen (meteokit/precipphase). Liefert der
+ *   Server WW, aber keine 2-m-Werte, werden nur diese nachgeholt.
  * - w: wie CLC linear in AGL und Zeit, Einheit aus der Antwort (m/s).
  *
  * Startmarke: Ältere Serverstände setzen keine Marke am Startzeitpunkt
@@ -25,6 +27,7 @@
  * linear, p logarithmisch in der Höhe, Td/RH aus q wie windfield.js).
  */
 import { fetchWithFallback } from "meteokit/apifetch";
+import { codePhase } from "meteokit/precipphase";
 import { API_BASES, MODELS } from "./config.js";
 import { dewpointC, relativeHumidityPct } from "./windfield.js";
 
@@ -34,6 +37,9 @@ const round5 = (x) => Math.round(x * 1e5) / 1e5;
 const firstFinite = (a) => (Array.isArray(a) ? a.find(Number.isFinite) ?? null : null);
 
 const needsMet = (m) => !!m.met && (!Number.isFinite(m.met.clc) || !Number.isFinite(m.met.ww));
+// 2-m-Werte braucht nur, wer Regen oder Schnee im Code hat
+const needsPhase = (m) => ["rain", "snow"].includes(codePhase(m.met?.ww)) &&
+  (!Number.isFinite(m.met.t2m) || !Number.isFinite(m.met.rh2m));
 const needsWind = (m) => !Number.isFinite(m.u) || !Number.isFinite(m.v);
 const needsThermo = (m) => !!m.met && (!Number.isFinite(m.met.t) || !Number.isFinite(m.met.p));
 
@@ -52,7 +58,7 @@ export function addMissingStartMarkers(runs, { metExtras = false, mode = null } 
       u: NaN, v: NaN, w: null,
       // Starthöhe über Grund ist bei AGL-Läufen bekannt, sonst aus z (s. u.)
       heightAglM: mode === "agl" && Number.isFinite(run.heightM) ? run.heightM : null,
-      met: metExtras ? { t: null, td: null, rh: null, p: null, clc: null, ww: null } : null,
+      met: metExtras ? { t: null, td: null, rh: null, p: null, clc: null, ww: null, t2m: null, rh2m: null } : null,
       synthetic: true,
     });
     n++;
@@ -71,7 +77,7 @@ export function markersMissingMet(runs, { wPrefix = null } = {}) {
   const out = [];
   for (const run of runs) {
     for (const m of run.r.markers) {
-      if (needsMet(m) || needsW(m, wPrefix) || needsWind(m) || needsThermo(m)) out.push(m);
+      if (needsMet(m) || needsPhase(m) || needsW(m, wPrefix) || needsWind(m) || needsThermo(m)) out.push(m);
     }
   }
   return out;
@@ -125,7 +131,7 @@ function atTime(arr, times, t) {
 }
 
 /**
- * Ergänzt m.met.clc und m.met.ww an den Marken (in place).
+ * Ergänzt m.met.clc, m.met.ww und T/RH in 2 m an den Marken (in place).
  * @returns {Promise<number>} Anzahl ergänzter Marken
  */
 export async function fillMissingMet(runs, modelKey, { signal, wPrefix = null } = {}) {
@@ -158,6 +164,7 @@ export async function fillMissingMet(runs, modelKey, { signal, wPrefix = null } 
   const wantWind = markers.some(needsWind);
   const wantThermo = markers.some(needsThermo);
   const vars = wantMet ? ["weather_code"] : [];
+  if (wantMet || markers.some(needsPhase)) vars.push("temperature_2m", "relative_humidity_2m");
   for (const l of levels) {
     vars.push(`height_agl_level${l}`);
     if (wantMet) vars.push(`cloud_cover_level${l}`);
@@ -178,12 +185,15 @@ export async function fillMissingMet(runs, modelKey, { signal, wPrefix = null } 
         const h = d.hourly || {};
         const times = h.time || [];
         const t = m.tMs / 1000;
-        // WW: nächste Stunde
-        if (m.met && !Number.isFinite(m.met.ww) && times.length && Array.isArray(h.weather_code)) {
-          let ti = Math.round((t - times[0]) / 3600);
-          ti = Math.max(0, Math.min(ti, times.length - 1));
-          const ww = h.weather_code[ti];
-          if (Number.isFinite(ww)) m.met.ww = Math.round(ww);
+        // WW: nächste Stunde, T und RH in 2 m zum selben Termin
+        if (m.met && times.length) {
+          const ti = Math.max(0, Math.min(Math.round((t - times[0]) / 3600), times.length - 1));
+          const ww = h.weather_code?.[ti];
+          if (!Number.isFinite(m.met.ww) && Number.isFinite(ww)) m.met.ww = Math.round(ww);
+          if (needsPhase(m)) {
+            m.met.t2m = h.temperature_2m?.[ti] ?? null;
+            m.met.rh2m = h.relative_humidity_2m?.[ti] ?? null;
+          }
         }
         // Höhe über Grund der Marke; fehlt height_agl_m, aus Höhe über NN minus Modellgelände am
         // Gitterpunkt (`elevation` der Antwort, wie windfield.js).
