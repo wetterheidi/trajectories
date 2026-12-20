@@ -227,7 +227,7 @@ Offene Zusatzansichten laufen mit.
   Schneeregen, den der ICON-Wettercode nicht kennt: abgeleitet aus Code, T und
   RH in 2 m unter der Marke (`meteokit/precipphase`, Koistinen & Saltikoff
   1998). Weicht es vom Code ab, nennt das Popup auch den („-RASN (Modell:
-  -RA)“). Der Export behält den Code und enthält die 2-m-Werte
+  -RA)“). Schneeschauer bleiben beim Code. Der Export behält den Code und enthält die 2-m-Werte
   (`temperature_2m_c`, `relative_humidity_2m_pct`).
   Liefert der Trajektorien-Server Bewölkung und WW nicht (lokaler
   OM-Datensatz ohne `cloud_cover`/`weather_code`), holt die App beide samt
