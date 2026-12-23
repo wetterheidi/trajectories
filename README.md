@@ -3,7 +3,9 @@
 Webanwendung zur Berechnung und Kartendarstellung von Windtrajektorien
 (vorwärts und rückwärts) auf Basis der nativen ICON-Modelllevel (DWD ICON-D2 /
 ICON-EU / ICON Global) von
-[open-meteo.wetterheidi.de](https://open-meteo.wetterheidi.de).
+[open-meteo.wetterheidi.de](https://open-meteo.wetterheidi.de). Zum Vergleich
+stehen ECMWF IFS und GFS auf Druckflächen bereit, siehe
+[Vergleichsmodelle](#vergleichsmodelle-ecmwf-und-gfs-s3).
 
 Zwei Seiten aus einem Build:
 
@@ -16,8 +18,9 @@ Zwei Seiten aus einem Build:
 ```bash
 npm install
 npm run dev        # Entwicklungsserver (Vite)
-npm test           # Integrator-, Bodenprüf-, Hindcast-, Modelllauf- und Bodenwetter-Tests (synthetisch, offline)
+npm test           # Integrator-, Bodenprüf-, Hindcast-, Modelllauf-, Bodenwetter- und S3-Tests (synthetisch, offline)
 npm run test:live  # Live-Test gegen den Server
+npm run test:live:s3 # Live-Test ECMWF/GFS über S3 (einige Minuten; optional: -- gfs025 height)
 npm run deploy     # Build → https://trajectories.wetterheidi.de (Pförtner)
 npm run deploy:vps # Build → https://vps.mah.priv.at/trajectories/ (Caddy Basic Auth)
 ```
@@ -53,8 +56,36 @@ verstellen. Alternativ das Suchfeld: Ortsnamen (Photon), Dezimalgrad oder MGRS,
 mit Verlauf. Andere Apps können den Startpunkt per `?lat=…&lon=…` an der URL
 übergeben.
 
-**Modell:** ICON-D2 (48 h), ICON-EU (120 h) oder ICON Global (~174 h). „ℹ“ zeigt
-den Modelllauf.
+**Modell:** ICON-D2 (48 h), ICON-EU (120 h) oder ICON Global (~174 h), zum
+Vergleich ECMWF IFS (144 h) und GFS (240 h). „ℹ“ zeigt den Modelllauf.
+
+### Vergleichsmodelle ECMWF und GFS (S3)
+
+Beide Modelle (0,25°) kommen aus Open-Meteos öffentlichem S3-Bucket
+`openmeteo` (AWS Open Data, CC BY 4.0): dieselben Werte wie die öffentliche
+API, aber ohne deren Aufruflimits (429), ohne Schlüssel und direkt aus dem
+Browser. Gelesen wird per HTTP-Range mit `@openmeteo/file-reader` (WASM, wird
+erst bei Bedarf geladen; Lizenz GPL-2.0-only).
+
+- **Säule:** ECMWF 10 m, 100 m, dann 1000/925/850/700/600/500/400/300/250/200 hPa
+  in 3-Stunden-Schritten; GFS 10 m (aus dem 0,117°-Datensatz `ncep_gfs013`),
+  80 m, 100 m, dann alle 25 hPa, stündlich (ab 120 h 3-stündlich, interpoliert).
+  Flächen unter dem Modellgelände werden verworfen.
+- **Genauigkeit:** Zwischen den Flächen fehlt Struktur, vor allem beim ECMWF in
+  der Grenzschicht (Low-Level-Jet). Für ICON deshalb weiter die Modelllevel.
+- **Umfang:** alle Methoden, Live-Modus, Trajektorienverlauf, 3D und Exporte.
+  Gerechnet wird immer im Browser. Es gibt keine Einzelläufe, kein GRAMET und
+  keinen Wettercode (WW), beim ECMWF auch keine Bewölkung. w wird nur bei
+  „Modell-w (3D)“ oder mit Zusatzparametern geladen.
+- **Dauer:** Der Bucket liegt in den USA. Drei Höhen über 12 h brauchten im Test
+  7 s (ECMWF) bzw. 18 s (GFS); Wiederholungen kommen aus dem Zwischenspeicher.
+- **Technik:** `src/s3source.js` (Dateizugriff, Verteilung auf mehrere
+  Hostnamen wegen des Verbindungslimits im Browser, ETag-Prüfung bei
+  Lauf-Updates), `src/s3field.js` (`S3WindField`, erbt Interpolation und
+  Zielflächen von `WindField`), Modelle mit `source: "s3"` in `src/config.js`.
+  Weitere Modelle auf regulärem Gitter mit u/v-Dateien (z. B. AROME France,
+  ARPEGE) wären dort einzutragen; UKMO liefert Richtung/Betrag statt u/v, RRFS
+  und HARMONIE Europa liegen zusätzlich auf projizierten Gittern.
 
 **Zeitband:** Startzeit, Dauer und Richtung in einem Element. Das blaue Quadrat
 unter der Achse ist der Start, der orange Punkt darüber das Ende. Liegt das

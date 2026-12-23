@@ -20,7 +20,9 @@ export default defineConfig({
   // meteokit ist ein Quellpaket, kein vorgebautes Bundle: Vite würde es sonst
   // mit esbuild vorbündeln, das Vite-eigene Import-Suffixe wie `?inline`
   // (gramet-panel.js lädt so sein CSS) nicht kennt.
-  optimizeDeps: { exclude: ["meteokit"] },
+  // Der OM-Leser (src/s3source.js) lädt seine WASM-Datei relativ zum eigenen
+  // Modul -- vorgebündelt fände er sie im Dev-Betrieb nicht.
+  optimizeDeps: { exclude: ["meteokit", "@openmeteo/file-reader", "@openmeteo/file-format-wasm"] },
   // Zwei Seiten aus einem Build: die Vorhersage (index.html) und der
   // Hindcast/die Modellverifikation unter /diagnose/ (gleicher Rechenkern,
   // gleiches Deploy, gleicher Pförtner-Schutz des Vhosts).

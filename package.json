@@ -7,8 +7,9 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node test/integrator.test.mjs && node test/groundcheck.test.mjs && node test/diagnose.test.mjs && node test/modelruns.test.mjs && node test/metfill.test.mjs",
+    "test": "node test/integrator.test.mjs && node test/groundcheck.test.mjs && node test/diagnose.test.mjs && node test/modelruns.test.mjs && node test/metfill.test.mjs && node test/s3field.test.mjs",
     "test:live": "node test/live-smoke.mjs",
+    "test:live:s3": "node test/s3-live.mjs",
     "deploy": "bash scripts/deploy-hetzner.sh",
     "deploy:cockpit": "bash scripts/deploy-cockpit.sh",
     "deploy:vps": "bash scripts/deploy-vps.sh"
@@ -18,6 +19,7 @@
     "vite-plugin-cesium": "^1.2.23"
   },
   "dependencies": {
+    "@openmeteo/file-reader": "^0.0.21",
     "cesium": "^1.143.0",
     "chart.js": "^4.5.1",
     "meteokit": "file:../meteokit",

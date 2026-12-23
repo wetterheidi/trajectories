@@ -67,7 +67,55 @@ export const MODELS = {
     runStepH: 6,
     maxRunH: 180,
   },
+  // Vergleichsmodelle auf Druckflächen aus Open-Meteos öffentlichem S3-Bucket
+  // (source: "s3", Rechenweg src/s3field.js). Nur Browser-Rechnung: keine
+  // Trajektorien-API, keine Einzelläufe, kein GRAMET (alle drei brauchen den
+  // Modelllevel-Server). near = Schichten über Grund (h in m), darüber gelten
+  // die Druckflächen (hPa) auf ihrer geopotenziellen Höhe.
+  ecmwf_ifs025: {
+    source: "s3",
+    apiModel: "ecmwf_ifs025",
+    dataset: "ecmwf_ifs025",
+    label: "ECMWF IFS (0,25°)",
+    grid: 0.25,
+    gridMeters: 25000,
+    bbox: { latMin: -89.75, latMax: 89.75, lonMin: -180, lonMax: 180 },
+    // 06/18-UTC-Läufe rechnen nur 144 h; so weit reicht jeder Lauf.
+    maxForecastH: 144,
+    stepSec: 10800,
+    unit: [2, 29], // Zeilen × Spalten je Abruf, Vielfaches der Datei-Chunks
+    levels: [1000, 925, 850, 700, 600, 500, 400, 300, 250, 200],
+    cloud: false, // keine Bewölkung auf Druckflächen
+    near: [
+      { h: 10, wind: "10m", t: "temperature_2m", rh: "relative_humidity_2m" },
+      { h: 100, wind: "100m" },
+    ],
+  },
+  gfs025: {
+    source: "s3",
+    apiModel: "gfs025",
+    dataset: "ncep_gfs025",
+    label: "GFS (0,25°)",
+    grid: 0.25,
+    gridMeters: 25000,
+    bbox: { latMin: -89.75, latMax: 89.75, lonMin: -180, lonMax: 180 },
+    maxForecastH: 240, // stündlich bis 120 h, danach 3-stündlich (interpoliert)
+    stepSec: 3600,
+    unit: [2, 12],
+    levels: [1000, 975, 950, 925, 900, 875, 850, 825, 800, 775, 750, 725, 700, 675, 650, 625, 600,
+      575, 550, 525, 500, 475, 450, 425, 400, 375, 350, 325, 300, 275, 250, 225, 200],
+    cloud: true,
+    near: [
+      // Bodennahe Felder führt Open-Meteo beim GFS im 0,117°-Datensatz.
+      { h: 10, wind: "10m", t: "temperature_2m", rh: "relative_humidity_2m",
+        ds: { name: "ncep_gfs013", lat0: -89.912125, dLat: 179.82425 / 1535, dLon: 0.1171875, nLat: 1536, nLon: 3072, unit: [2, 12] } },
+      { h: 80, wind: "80m", t: "temperature_80m" },
+      { h: 100, wind: "100m", t: "temperature_100m" },
+    ],
+  },
 };
+
+export const isS3Model = (modelKey) => MODELS[modelKey]?.source === "s3";
 
 // CVD-validierte Farb-Slots für helle Kartenhintergründe. Eine Höhe behält
 // ihren Slot, solange sie in der Liste ist (Farbe folgt der Höhe, nie dem

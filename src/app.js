@@ -1,11 +1,12 @@
 import {
-  API_BASE, API_BASES, ELEVATION_API_BASES, TRAJECTORY_API, TRAJECTORY_API_BASES, MODELS,
+  API_BASE, API_BASES, ELEVATION_API_BASES, TRAJECTORY_API, TRAJECTORY_API_BASES, MODELS, isS3Model,
   SERIES_COLORS, DEFAULT_HEIGHTS, HEIGHT_MIN, HEIGHT_MAX, MARKER_INTERVALS, METHODS,
 } from "./config.js";
 import {
   fetchWithFallback, fetchJsonWithFallback, getApiSources, onApiSourceChange,
 } from "meteokit/apifetch";
 import { WindField } from "./windfield.js";
+import { fetchS3Meta, S3_HOSTS } from "./s3source.js";
 import { listRuns, fmtRun } from "./modelruns.js";
 import { computeTrajectory } from "./integrator.js";
 import { xmlEsc, kmlColor, gpxHeader, gpxTrackColor, kmlCoords } from "./geoexport.js";
@@ -67,10 +68,10 @@ const MAX_DURATION_API_H = 72;
 function maxDurationH() {
   return apiMode() ? MAX_DURATION_API_H : MODELS[el("model").value].maxForecastH;
 }
-// Rechnet der Trajektorien-Dienst? Er kennt keine Einzelläufe -- sobald
-// Modellläufe ausgewählt sind, rechnet der Browser (der Schalter bleibt stehen).
+// Rechnet der Trajektorien-Dienst? Er kennt keine Einzelläufe und keine
+// S3-Modelle (ECMWF, GFS) -- dann rechnet der Browser (der Schalter bleibt stehen).
 function apiMode() {
-  return el("useapi").checked && !runSel.picked.size;
+  return el("useapi").checked && !runSel.picked.size && !isS3Model(el("model").value);
 }
 // Das Zeitband (src/timeline.js) wird erst nach dem Wiederherstellen der
 // Einstellungen gebaut; bis dahin laufen die Auffrischungen ins Leere.
@@ -708,7 +709,7 @@ async function loadRuns() {
   renderRuns();
   let list = null, error = null;
   try {
-    list = await listRuns(modelKey);
+    list = isS3Model(modelKey) ? [] : await listRuns(modelKey);
   } catch (err) {
     error = err.message;
   }
@@ -743,7 +744,8 @@ function renderRuns() {
       : el("runsbox").open ? "Suche Läufe auf dem Server …" : "";
     return;
   }
-  note.textContent = !runSel.list.length ? "Für dieses Modell liegen keine Einzelläufe auf dem Server."
+  note.textContent = isS3Model(el("model").value) ? "Einzelläufe gibt es nur für die ICON-Modelle."
+    : !runSel.list.length ? "Für dieses Modell liegen keine Einzelläufe auf dem Server."
     : n ? "Gerechnet wird im Browser, jeder Lauf nur mit seinen eigenen Daten."
       : "Ohne Auswahl gelten die jüngsten Daten.";
   for (const run of runSel.list) {
@@ -905,7 +907,8 @@ const wPrefixByModel = new Map();
 async function updateWDetection() {
   const modelKey = el("model").value;
   if (!wPrefixByModel.has(modelKey)) {
-    wPrefixByModel.set(modelKey, await WindField.detectWVariable(modelKey));
+    wPrefixByModel.set(modelKey, isS3Model(modelKey) ? "vertical_velocity"
+      : await WindField.detectWVariable(modelKey));
   }
   wVarPrefix = wPrefixByModel.get(modelKey);
   if (modelKey !== el("model").value) return; // Modell wurde inzwischen gewechselt
@@ -1106,17 +1109,32 @@ function setStart(lat, lon) {
 
 const geocode = initGeocode({ map, setStart, debounce, el });
 
+/** Windfeld-Klasse zum Modell; der S3-Weg samt OM-Leser lädt erst bei Bedarf. */
+async function windFieldClass(modelKey) {
+  return isS3Model(modelKey) ? (await import("./s3field.js")).S3WindField : WindField;
+}
+
 // Modell-Geländehöhe am Startort — bewusst aus der Forecast-Antwort des
 // gewählten Modells (Modellorographie), damit die Anzeige zu dem passt,
 // womit die Trajektorien rechnen.
 async function fetchStartElevation() {
   const s = state.start;
   if (!s) return;
-  const model = MODELS[el("model").value];
+  const modelKey = el("model").value;
+  const model = MODELS[modelKey];
   state.startElevation = null;
   updateHeightContext();
   renderBar();
   try {
+    if (isS3Model(modelKey)) {
+      const elev = await new (await windFieldClass(modelKey))(modelKey).terrainAt(s.lat, s.lon);
+      if (Number.isFinite(elev) && state.start === s && el("model").value === modelKey) {
+        state.startElevation = elev;
+        updateHeightContext();
+        renderBar();
+      }
+      return;
+    }
     const params = new URLSearchParams({
       latitude: s.lat.toFixed(5),
       longitude: s.lon.toFixed(5),
@@ -1182,6 +1200,15 @@ function hostLabel(base) {
 }
 function updateSourceInfo() {
   const info = el("sourceinfo");
+  const s3 = isS3Model(el("model").value);
+  el("datasource").textContent = s3
+    ? `${MODELS[el("model").value].label} via Open-Meteo (CC BY 4.0)` : "DWD ICON via open-meteo.wetterheidi.de";
+  if (s3) {
+    info.textContent = " · Server: AWS S3";
+    info.classList.remove("fallback");
+    info.title = hostLabel(S3_HOSTS[0]);
+    return;
+  }
   const sources = getApiSources();
   // Mit „API abrufen" rechnet der Trajektorien-Dienst -- dann zählt dessen
   // Host, sonst der Modelllevel-Host der Browser-Rechnung.
@@ -1203,14 +1230,19 @@ onApiSourceChange(updateSourceInfo);
 
 // --- Zeitschieber aus meta.json des gewählten Modells -----------------------
 async function loadMeta() {
-  const model = MODELS[el("model").value];
+  const modelKey = el("model").value;
+  const model = MODELS[modelKey];
   el("status").textContent = "Lade Modelllauf-Info …";
   el("status").className = "";
   try {
-    const meta = await (await fetchWithFallback(API_BASES, `/data/${model.dataset}/static/meta.json`, {
-      sourceKey: model.apiModel,
-    })).json();
-    const t1 = meta.data_end_time;
+    const meta = isS3Model(modelKey) ? await fetchS3Meta(model.dataset)
+      : await (await fetchWithFallback(API_BASES, `/data/${model.dataset}/static/meta.json`, {
+        sourceKey: model.apiModel,
+      })).json();
+    if (modelKey !== el("model").value) return; // Modell wurde inzwischen gewechselt
+    // data_end_time endet bei S3 mit dem jüngsten (evtl. kurzen) Lauf.
+    const t1 = isS3Model(modelKey)
+      ? meta.last_run_initialisation_time + model.maxForecastH * 3600 : meta.data_end_time;
     state.meta = { t1, runInit: meta.last_run_initialisation_time };
     const slider = el("timeslider");
     const prev = +slider.value || null;
@@ -1229,6 +1261,7 @@ async function loadMeta() {
     timeline?.refresh();
     el("status").textContent = "";
   } catch (err) {
+    if (modelKey !== el("model").value) return;
     el("status").textContent = `Modelllauf-Info nicht erreichbar: ${err.message}`;
     el("status").className = "error";
     state.meta = null;
@@ -1688,7 +1721,7 @@ async function runTrajectoriesViaApi({
     if (Number.isFinite(g0)) state.startElevation = g0;
     el("altprofilebtn").disabled = runs.length === 0;
     el("view3dbtn").disabled = !view3dAvailable();
-    el("grametbtn").disabled = runs.length === 0;
+    syncGrametButton();
     refreshGramet();
     refreshAltProfile();
     syncAltProfileHeightSelect();
@@ -1846,7 +1879,7 @@ async function runTrajectories() {
         // Scrub-Läufe im Live-Modus sind fast immer sehr kurz — der wandernde
         // Balken lohnt sich nur, wenn tatsächlich ein Windfeld geholt wird.
         if (!scrub && !doneActive) setProgress("indeterminate");
-        wf = new WindField(modelKey, { wVarPrefix, debug: DEBUG, signal: abortCtrl.signal, run: mRun });
+        wf = new (await windFieldClass(modelKey))(modelKey, { wVarPrefix, debug: DEBUG, signal: abortCtrl.signal, run: mRun });
         await wf.init(lat, lon, live.spanTop, Math.min(t0Ms, tEnd), Math.max(t0Ms, tEnd), methods, metExtras);
         live.wfs.set(key, wf);
         if (DEBUG) {
@@ -1931,12 +1964,13 @@ async function runTrajectories() {
     };
     // Modellläufe haben je ein eigenes Windfeld und laden daher unabhängig --
     // bis zu vier gleichzeitig. Höhen/Methoden teilen sich eines und
-    // profitieren nacheinander vom Punkt-Cache.
+    // profitieren nacheinander vom Punkt-Cache. Bei S3-Modellen bremst die
+    // Antwortzeit je Anfrage, nicht die Menge: dort laufen auch Höhen parallel.
     const queue = jobs.map((job, i) => [job, i]);
     const worker = async () => {
       for (let q = queue.shift(); q; q = queue.shift()) await runJob(...q);
     };
-    await Promise.all(Array.from({ length: runCompare ? 4 : 1 }, worker));
+    await Promise.all(Array.from({ length: runCompare || isS3Model(modelKey) ? 4 : 1 }, worker));
     activeRuns.push(...done.filter(Boolean));
 
     // Pins: aus dem Cache halten, nur fehlende (z. B. gerade deaktivierte)
@@ -2006,7 +2040,8 @@ async function runTrajectories() {
     if (view3dMod && !el("view3d").hidden) view3dMod.update(view3dData());
     // Offenes GRAMET/Vertikalprofil ebenso — die neuen Läufe sind neue
     // Objekte, die Modul-Caches greifen also nur für unveränderte Pins.
-    el("grametbtn").disabled = runs.length === 0;
+    syncGrametButton();
+    if (!grametAvailable() && !el("gramet").hidden) hideGramet();
     refreshGramet();
     refreshAltProfile();
     syncAltProfileHeightSelect();
@@ -2456,6 +2491,16 @@ function grametData() {
   return { run, modelKey, t0Ms, duration, direction, hiddenMethods, hiddenWhat };
 }
 
+/** GRAMET braucht volle Modellsäulen vom Modelllevel-Server -- für Läufe mit
+ *  S3-Modellen (ECMWF, GFS) gibt es keins. */
+function grametAvailable() {
+  return !!state.lastRuns?.runs?.length && !isS3Model(state.lastRuns.modelKey);
+}
+function syncGrametButton() {
+  el("grametbtn").disabled = !grametAvailable();
+  el("grametbtn").title = isS3Model(state.lastRuns?.modelKey) ? "GRAMET gibt es nur für die ICON-Modelle" : "";
+}
+
 function hideGramet() {
   el("gramet").hidden = true;
   el("grametbtn").textContent = "GRAMET (aktive Höhe)";
@@ -2465,7 +2510,7 @@ function hideGramet() {
   // dieser Anfrage (im Extremfall sehr lange) deaktiviert, obwohl das Panel
   // längst zu ist -- einzig eine Neuberechnung setzte ihn bislang unabhängig
   // davon zurück.
-  el("grametbtn").disabled = false;
+  syncGrametButton();
   // Ohne Chart gibt es nichts zu synchronisieren -- und der Kartencursor soll
   // nicht auf eine Strecke zeigen, die niemand mehr gegenüberstellt.
   cursorSync.clearPath();
@@ -2473,12 +2518,12 @@ function hideGramet() {
 
 /** Offenes GRAMET nachziehen (Höhenwechsel, Neuberechnung). */
 function refreshGramet() {
-  if (grametMod?.isOpen() && state.lastRuns?.runs?.length) grametMod.update(grametData());
+  if (grametMod?.isOpen() && grametAvailable()) grametMod.update(grametData());
 }
 
 el("grametbtn").addEventListener("click", async () => {
   if (!el("gramet").hidden) return hideGramet();
-  if (!state.lastRuns?.runs?.length) return;
+  if (!grametAvailable()) return;
   el("grametbtn").disabled = true;
   setStatus("Lade GRAMET …");
   try {
@@ -2501,7 +2546,7 @@ el("grametbtn").addEventListener("click", async () => {
     hideGramet();
     setStatus(`GRAMET: ${describeModuleLoadError(err)}`, true);
   } finally {
-    el("grametbtn").disabled = false;
+    syncGrametButton();
   }
 });
 // Die Web Component meldet ihren eigenen ×-Knopf nach außen (composed).

@@ -342,7 +342,7 @@ export class WindField {
    */
   async windAt(lat, lon, target, tMs) {
     if (!this.inBBox(lat, lon)) return { error: "Rand des Modellgebiets erreicht" };
-    await this.ensureCorners(lat, lon);
+    await this.ensureCorners(lat, lon, target, tMs);
     const tt = this.timeWeights(tMs);
     if (!tt) return { error: "Ende des Datenzeitraums erreicht" };
 
@@ -354,7 +354,7 @@ export class WindField {
     for (const [wt, a, b] of weights) {
       const p = this.points.get(this.key(a, b));
       if (!p) return { error: "Datenlücke im Gitter" };
-      const c = resolveOnTarget(p, target, tt);
+      const c = this.resolveColumn(p, target, tt);
       if (c.error) return c;
       U += wt * c.u;
       V += wt * c.v;
@@ -396,6 +396,12 @@ export class WindField {
     // Level geklemmt sind (sonst bis ~100 m Überhöhung kurz vor dem Stopp).
     if (target.type === "z3d" || (target.type === "height" && target.mode === "amsl")) Z = target.value;
     return { u: U, v: V, w: this.needs.w ? W : undefined, zAmsl: Z, met };
+  }
+
+  /** Zielfläche in einer Gittersäule (überschrieben in s3field.js, wo die
+   *  Säule erst für den Zeitpunkt aufgebaut wird). */
+  resolveColumn(pt, target, tt) {
+    return resolveOnTarget(pt, target, tt);
   }
 
   /** Absolute Zielhöhen (konstant NN, 3D) unter dem Modellgelände am Ort
@@ -495,7 +501,7 @@ export class WindField {
 
 /** Zielfläche in einer Gitterpunkt-Säule finden und u/v (und w) dort
  *  interpolieren. Immer komponentenweise, zeitlich linear je Level. */
-function resolveOnTarget(pt, target, tt) {
+export function resolveOnTarget(pt, target, tt) {
   let br;
   if (target.type === "height" || target.type === "z3d") {
     const hTarget = target.type === "z3d" || target.mode === "amsl"
@@ -593,7 +599,7 @@ function thetaBracket(pt, thTarget, tt) {
   return { error: "Isentrope oberhalb des geladenen Höhenfensters" };
 }
 
-function theta(tK, pHpa) {
+export function theta(tK, pHpa) {
   return tK * Math.pow(1000 / pHpa, KAPPA);
 }
 
