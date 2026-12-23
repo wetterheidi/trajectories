@@ -1,18 +1,20 @@
-// Live-Test der S3-Modelle (ECMWF, GFS): Trajektorien ab München in allen
+// Live-Test der S3-Modelle (ECMWF, GFS, AROME): Trajektorien ab München (AROME: ab
+// Paris, München liegt zu nah am Ostrand seiner Daten) in allen
 // Vertikaloptionen, Dauer und Zahl der Anfragen. Aufruf: npm run test:live:s3
 import { S3WindField } from "../src/s3field.js";
 import { S3Source } from "../src/s3source.js";
 import { computeTrajectory } from "../src/integrator.js";
 import { MODELS } from "../src/config.js";
 
-const lat0 = 48.14, lon0 = 11.57;
-const t0 = Math.ceil(Date.now() / 3600e3) * 3600e3, hours = 24;
-const models = process.argv[2] ? [process.argv[2]] : ["ecmwf_ifs025", "gfs025"];
+const t0 = Math.ceil(Date.now() / 3600e3) * 3600e3, hours = 12;
+const models = process.argv[2] ? [process.argv[2]] : ["ecmwf_ifs025", "gfs025", "arome_france"];
 const only = process.argv[3]; // z. B. "theta"
 for (const key of models) {
+  const [lat0, lon0] = key === "arome_france" ? [48.85, 2.35] : [48.14, 11.57];
   for (const [vmotion, heightM, mode] of [["height", 1500, "agl"], ["height", 100, "agl"], ["height", 3000, "amsl"],
     ["pressure", 3000, "amsl"], ["theta", 3000, "amsl"], ["z3d", 3000, "amsl"]]) {
     if (only && vmotion !== only) continue;
+    if (vmotion === "z3d" && !MODELS[key].w) continue;
     let n = 0, bytes = 0;
     const source = new S3Source({ fetchImpl: async (u, o) => {
       const r = await fetch(u, o);

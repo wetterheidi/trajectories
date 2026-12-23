@@ -33,13 +33,20 @@ const value = (v, step, tSec, lat) => {
   return 50; // Feuchte, Bewölkung
 };
 const sourceFor = (model, until = Infinity) => ({
-  async read(path, ranges) {
-    reads.push(path);
+  async read(path, ranges, name) {
+    reads.push(name ? `${path}/${name}/` : path);
+    if (name) { // Datei je Termin
+      const [, valid] = path.match(/Z\/(.*)\.om$/);
+      const tSec = Date.parse(valid.replace(/(\d\d)$/, ":$1Z")) / 1000;
+      const [[y0, y1], [x0, x1]] = ranges;
+      const row = (y) => new Array(x1 - x0).fill(tSec > until ? NaN : value(name, 0, tSec, model.region.lat0 + y * model.grid));
+      return Float32Array.from(Array.from({ length: y1 - y0 }, (_, i) => row(y0 + i)).flat());
+    }
     const [, ds, v, file] = path.split("/");
     const [[y0, y1], [x0, x1]] = ranges;
     if (v === "static") return new Float32Array((y1 - y0) * (x1 - x0)).fill(ground);
     const other = model.near.find((n) => n.ds?.name === ds)?.ds;
-    const latOf = (y) => (other ? other.lat0 + y * other.dLat : -90 + y * model.grid);
+    const latOf = (y) => (other ? other.lat0 + y * other.dLat : (model.region?.lat0 ?? -90) + y * model.grid);
     const c0 = +file.match(/(\d+)/)[1] * LEN;
     const out = new Float32Array((y1 - y0) * (x1 - x0) * LEN);
     let i = 0;
@@ -58,7 +65,8 @@ async function field(key, vmotion, { met = false, until } = {}) {
 }
 
 const t = (T0 + 1.5 * 3600) * 1000; // zwischen den Terminen
-for (const key of ["ecmwf_ifs025", "gfs025"]) {
+for (const key of ["ecmwf_ifs025", "gfs025", "arome_france"]) {
+  const hasW = MODELS[key].w;
   const wf = await field(key, "height");
   for (const [mode, h, z] of [["amsl", 2000, 2000], ["agl", 2000, 2500], ["agl", 50, 550], ["agl", 300, 800]]) {
     const r = await wf.windAt(48.1, 11.6, { type: "height", mode, value: h }, t);
@@ -70,17 +78,17 @@ for (const key of ["ecmwf_ifs025", "gfs025"]) {
   const under = await wf.windAt(48.1, 11.6, { type: "height", mode: "amsl", value: 400 }, t);
   check(`${key}: unter Gelände bricht ab`, /Gelände/.test(under.error ?? ""), under.error);
 
-  const all = await field(key, ["pressure", "theta", "z3d"], { met: true });
+  const all = await field(key, ["pressure", "theta", ...(hasW ? ["z3d"] : [])], { met: true });
   const d = await all.diagnoseAt(48.1, 11.6, 3000, "amsl", t);
   const pTrue = 1013 * Math.exp(-(3000 - 15) / 8000), TK = 288.15 - 19.5;
   check(`${key}: Druck und θ in 3000 m`, near(d.p, pTrue, 0.5) && near(d.theta, TK * (1000 / pTrue) ** 0.2854, 0.5),
     `${d.p?.toFixed(1)} hPa, ${d.theta?.toFixed(1)} K`);
-  for (const target of [{ type: "pressure", value: d.p }, { type: "theta", value: d.theta }, { type: "z3d", value: 3000 }]) {
+  for (const target of [{ type: "pressure", value: d.p }, { type: "theta", value: d.theta }, ...(hasW ? [{ type: "z3d", value: 3000 }] : [])]) {
     const r = await all.windAt(48.1, 11.6, target, t);
-    check(`${key}: ${target.type} trifft 3000 m`, near(r.zAmsl, 3000, 30) && near(r.u, 30, 0.3) && near(r.w, 0.03, 0.001),
+    check(`${key}: ${target.type} trifft 3000 m`, near(r.zAmsl, 3000, 30) && near(r.u, 30, 0.3) && (hasW ? near(r.w, 0.03, 0.001) : r.w === undefined),
       `z=${r.zAmsl?.toFixed(0)} ${r.error ?? ""}`);
   }
-  const { met } = await all.windAt(48.1, 11.6, { type: "z3d", value: 3000 }, t);
+  const { met } = await all.windAt(48.1, 11.6, { type: "height", mode: "amsl", value: 3000 }, t);
   check(`${key}: Zusatzparameter`, near(met.t, -4.5, 0.1) && near(met.rh, 50, 1) && met.td < met.t && met.ww === null &&
     (MODELS[key].cloud ? near(met.clc, 50, 0.1) : met.clc === null), JSON.stringify(met));
   const pGround = await all.windAt(48.1, 11.6, { type: "pressure", value: 990 }, t);
@@ -101,11 +109,36 @@ const levels = new Set(reads.map((r) => r.match(/(\d+)hPa/)?.[1]).filter(Boolean
 check("GFS lädt für 3000 m höchstens 4 Flächen und nichts Bodennahes", levels.size <= 4 && !reads.some((r) => /_\d+m\//.test(r)),
   [...levels].join(","));
 
+reads = [];
+await (await field("arome_france", "height")).windAt(48.1, 11.6, { type: "height", mode: "agl", value: 210 }, t);
+const nearRead = new Set(reads.map((r) => r.match(/_(\d+)m\//)?.[1]).filter(Boolean));
+check("AROME lädt für 210 m AGL nur die oberste bodennahe Schicht", [...nearRead].join() === "200", [...nearRead].join());
+
+// AROME: Gebietsrand, kein w
+const ar = await field("arome_france", "height");
+const h1 = { type: "height", mode: "amsl", value: 3000 };
+check("AROME: außerhalb des Gebiets", /Rand/.test((await ar.windAt(48, 17, h1, t)).error ?? ""));
+check("AROME: Gebietsecke Südwest lesbar", near((await ar.windAt(37.51, -11.99, h1, t)).u, 30, 0.05));
+check("AROME: 3D wird abgelehnt", /kein w/.test(await field("arome_france", "z3d").then(() => "", (x) => x.message)));
+
 // Zeitgrenzen und Datenlücken
 const e = await field("ecmwf_ifs025", "height", { until: T0 + 6 * 3600 });
 const g3 = { type: "height", mode: "amsl", value: 3000 };
 check("Datenlücke meldet Fehler statt NaN", /Keine Modelldaten/.test((await e.windAt(48, 11, g3, (T0 + 9 * 3600) * 1000)).error ?? ""));
 check("Ende des Vorhersagezeitraums", /Ende/.test((await e.windAt(48, 11, g3, (T0 + 145 * 3600) * 1000)).error ?? ""));
+
+const arGap = await field("arome_france", "height", { until: T0 });
+check("AROME: leerer Gitterrand meldet Gebietsrand", /Rand des Modellgebiets/.test((await arGap.windAt(48, 14.5, g3, t)).error ?? ""));
+
+// AROME: jeder Termin aus dem jüngsten Lauf, der ihn enthält
+const files = [], gone = new Set();
+ar.source.file = async (p) => { files.push(p); if (gone.has(p)) throw Object.assign(new Error("404"), { status: 404 }); };
+ar.stepFiles.clear();
+const sp = "data_spatial/meteofrance_arome_france0025/2026/12/";
+check("AROME: künftiger Termin aus dem letzten Lauf", await ar.stepFile(T0 / 3600 + 20) === `${sp}23/0600Z/2026-12-24T0200.om`);
+check("AROME: vergangener Termin aus dem damaligen Lauf", await ar.stepFile(T0 / 3600 - 5) === `${sp}23/0000Z/2026-12-23T0100.om`);
+gone.add(`${sp}22/2100Z/2026-12-22T2200.om`);
+check("AROME: fehlender Lauf -> der davor", await ar.stepFile(T0 / 3600 - 8) === `${sp}22/1800Z/2026-12-22T2200.om`);
 
 // Datumsgrenze und mehrere Höhen gleichzeitig auf einem Windfeld
 const wf = await field("ecmwf_ifs025", "height");

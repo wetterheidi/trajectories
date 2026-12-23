@@ -1,4 +1,4 @@
-// Windfeld auf Druckflächen aus Open-Meteos S3-Bucket (ECMWF IFS, GFS) mit
+// Windfeld auf Druckflächen aus Open-Meteos S3-Bucket (ECMWF IFS, GFS, AROME) mit
 // derselben Schnittstelle wie WindField. Horizontale Interpolation, Zielflächen
 // (konstante Höhe, isobar, isentrop, Modell-w) und Bodenprüfung sind geerbt;
 // neu sind nur Abruf und Säulenaufbau.
@@ -14,13 +14,20 @@
 // Zielhöhe einschließen (Fenster wächst bei Bedarf), und das nächste Stück in
 // Zugrichtung schon im Voraus.
 //
-// Nicht vorhanden: Wettercode (WW), beim ECMWF auch Bewölkung auf Druckflächen.
+// Zwei Ablagen (s. s3source.js): Zeitreihen-Dateien (ECMWF, GFS) und bei
+// `spatial` in config.js eine Datei je Termin (AROME). Im zweiten Fall ist ein
+// „Zeitstück“ genau ein Termin (chunkT = 1).
+//
+// Nicht vorhanden: Wettercode (WW), bei ECMWF und AROME auch Bewölkung auf
+// Druckflächen, bei AROME außerdem w (s. cloud/w in config.js).
 
 import { WindField, resolveOnTarget, theta } from "./windfield.js";
 import { fetchS3Meta, sharedSource } from "./s3source.js";
 
-const AHEAD_DEG = 5; // Vorausladen: höchstens so weit in Zugrichtung
-const HSURF_UNIT = 20;
+const AHEAD_UNITS = 8; // Vorausladen: höchstens so viele Blöcke in Zugrichtung
+const AHEAD_MIN = [30, 60, 90, 120, 180, 240]; // dasselbe bei Dateien je Termin: Minuten voraus
+const AHEAD_EVERY_MS = 10 * 60e3; // … und nur alle 10 min Modellzeit neu
+const HSURF_UNIT = [20, 20];
 
 /** Standardatmosphäre: Höhe (m) einer Druckfläche, nur für die Vorauswahl. */
 const stdHeight = (p) => 44330.8 * (1 - (p / 1013.25) ** 0.190263);
@@ -39,25 +46,61 @@ export class S3WindField extends WindField {
     this.source = opts.source || sharedSource();
     this.metaImpl = opts.metaImpl || fetchS3Meta;
     this.trail = new Map(); // je Zielfläche: letzte Position und genutztes Fenster
+    this.aheadAt = new Map(); // je Zielfläche: Modellzeit des letzten Vorausladens (spatial)
   }
 
   async init(lat0, lon0, maxHeightM, tMinMs, tMaxMs, vmotion = "height", metExtras = false) {
     const list = Array.isArray(vmotion) ? vmotion : [vmotion];
+    if (list.includes("z3d") && !this.model.w) throw new Error("Für dieses Modell gibt es kein w");
     const p = metExtras || list.includes("pressure") || list.includes("theta");
     this.needs = {
       p, t: metExtras || list.includes("theta"),
       // w kostet je Fläche eine weitere Datei: nur holen, wenn gebraucht.
-      w: metExtras || list.includes("z3d"),
+      w: this.model.w && (metExtras || list.includes("z3d")),
       met: metExtras,
     };
     this.levels = this.model.levels;
     this.point(...this.corners(lat0, lon0)[0]).catch(() => {}); // Gelände schon anstoßen
     const meta = await this.metaImpl(this.model.dataset);
-    this.chunkT = meta.chunk_time_length;
-    this.endSec = meta.last_run_initialisation_time + this.model.maxForecastH * 3600;
+    this.chunkT = this.model.spatial ? 1 : meta.chunk_time_length;
+    this.lastRun = meta.last_run_initialisation_time;
+    this.endSec = this.lastRun + this.model.maxForecastH * 3600;
+    this.stepFiles = new Map();
     this.span = [tMinMs, tMaxMs];
     this.startDate = new Date(tMinMs).toISOString().slice(0, 10);
     this.endDate = new Date(tMaxMs).toISOString().slice(0, 10);
+    if (this.model.spatial) this.openSteps();
+  }
+
+  /** Alle Termine des Laufs schon öffnen, damit später niemand darauf wartet. */
+  openSteps() {
+    const s = this.model.stepSec;
+    const last = Math.ceil(Math.min(this.span[1] / 1000, this.endSec) / s);
+    for (let ti = Math.floor(this.span[0] / 1000 / s); ti <= last; ti++) this.stepFile(ti).catch(() => {});
+  }
+
+  /** Datei eines Termins (`spatial`): aus dem jüngsten Lauf, der ihn enthält;
+   *  fehlt sie dort, aus einem der beiden Läufe davor. */
+  stepFile(ti) {
+    let p = this.stepFiles.get(ti);
+    if (!p) {
+      p = (async () => {
+        const tSec = ti * this.model.stepSec, every = this.model.spatial.runEverySec;
+        const run = Math.min(this.lastRun, Math.floor(tSec / every) * every);
+        for (let back = 0; ; back++) {
+          const path = stepPath(this.model.dataset, run - back * every, tSec);
+          try {
+            await this.source.file?.(path);
+            return path;
+          } catch (err) {
+            if (back === 2 || ![403, 404].includes(err.status)) throw err;
+          }
+        }
+      })();
+      this.stepFiles.set(ti, p);
+      p.catch(() => this.stepFiles.delete(ti));
+    }
+    return p;
   }
 
   /** ti = fortlaufender Terminindex seit 1970 (nicht seit Fensterbeginn). */
@@ -73,7 +116,12 @@ export class S3WindField extends WindField {
   /** Zeile/Spalte eines Gitterpunkts; near-Schichten evtl. auf eigenem Gitter
    *  (dann nächste Zelle). Längengrad läuft über die Datumsgrenze um. */
   cell(iLat, iLon, ds) {
-    const g = this.model.grid;
+    const g = this.model.grid, reg = this.model.region;
+    if (!ds && reg) {
+      return { name: this.model.dataset, unit: this.model.unit, nY: reg.nLat, nX: reg.nLon,
+        y: clamp(iLat - Math.round(reg.lat0 / g), 0, reg.nLat - 1),
+        x: clamp(iLon - Math.round(reg.lon0 / g), 0, reg.nLon - 1) };
+    }
     if (!ds) {
       const n = Math.round(360 / g);
       return { name: this.model.dataset, y: iLat + Math.round(90 / g), x: mod(iLon + n / 2, n),
@@ -88,17 +136,19 @@ export class S3WindField extends WindField {
     const [uy, ux] = c.unit;
     const y0 = Math.floor(c.y / uy) * uy, x0 = Math.floor(c.x / ux) * ux;
     const x1 = Math.min(c.nX, x0 + ux);
-    const arr = await this.source.read(`data/${c.name}/${varName}/chunk_${tc}.om`,
-      [[y0, Math.min(c.nY, y0 + uy)], [x0, x1], [0, this.chunkT]]);
+    const area = [[y0, Math.min(c.nY, y0 + uy)], [x0, x1]];
+    const arr = this.model.spatial
+      ? await this.source.read(await this.stepFile(tc), area, varName)
+      : await this.source.read(`data/${c.name}/${varName}/chunk_${tc}.om`, [...area, [0, this.chunkT]]);
     return { arr, off: ((c.y - y0) * (x1 - x0) + (c.x - x0)) * this.chunkT };
   }
 
   async loadElevation(iLat, iLon) {
-    const c = this.cell(iLat, iLon), U = HSURF_UNIT;
-    const y0 = Math.floor(c.y / U) * U, x0 = Math.floor(c.x / U) * U;
-    const x1 = Math.min(c.nX, x0 + U);
+    const c = this.cell(iLat, iLon), [uy, ux] = this.model.hsurfUnit ?? HSURF_UNIT;
+    const y0 = Math.floor(c.y / uy) * uy, x0 = Math.floor(c.x / ux) * ux;
+    const x1 = Math.min(c.nX, x0 + ux);
     const arr = await this.source.read(`data/${c.name}/static/HSURF.om`,
-      [[y0, Math.min(c.nY, y0 + U)], [x0, x1]]);
+      [[y0, Math.min(c.nY, y0 + uy)], [x0, x1]]);
     const h = arr[(c.y - y0) * (x1 - x0) + (c.x - x0)];
     return h > -900 ? h : 0; // -999 = Wasser
   }
@@ -160,9 +210,18 @@ export class S3WindField extends WindField {
     return tt.tw > 0 && b !== a ? [a, b] : [a];
   }
 
+  /** Unterste nötige bodennahe Schicht: für konstante Höhe reicht die direkt
+   *  unter der Zielhöhe. Die übrigen Größen (p, T, RH, w) brauchen alle. */
+  nearFrom(elevation, target) {
+    const { p, t, w, met } = this.needs;
+    if (target.type !== "height" || p || t || w || met) return 0;
+    const h = target.mode === "agl" ? target.value : target.value - elevation;
+    return Math.max(0, this.model.near.findLastIndex((n) => n.h <= h));
+  }
+
   loadWindow(pt, win, tt) {
     const layers = [];
-    if (win.near) this.model.near.forEach((_, i) => layers.push(`n${i}`));
+    if (win.near) for (let i = win.from ?? 0; i < this.model.near.length; i++) layers.push(`n${i}`);
     for (let k = win.lo; k <= win.hi; k++) layers.push(k);
     return Promise.all(layers.flatMap((l) => this.chunksOf(tt).map((tc) => this.loadLayer(pt, l, tc))));
   }
@@ -177,6 +236,7 @@ export class S3WindField extends WindField {
     const last = this.trail.get(key);
     await Promise.all(pts.map(async (pt) => {
       const win = last ? { ...last.win } : this.firstWindow(pt, target);
+      win.from = this.nearFrom(pt.elevation, target);
       if (win.near) this.extendDown(pt, win);
       for (;;) {
         await this.loadWindow(pt, win, tt);
@@ -198,18 +258,22 @@ export class S3WindField extends WindField {
     // Fürs nächste Mal: nur das tatsächlich genutzte Fenster.
     const win = this.usedWindow(pts, target, tt);
     this.trail.set(key, { lat, lon, tMs, win: win ?? last?.win ?? pts[0].win.get(winKey(target)) });
-    if (last && win) this.lookAhead(last, lat, lon, tMs, win, tt);
+    if (last && win) this.lookAhead(last, lat, lon, tMs, win, target, tt);
   }
 
   /** Dateien der voraussichtlich nötigen Flächen und ihrer Nachbarn schon
    *  öffnen (zwei Anfragen je Datei), bevor das Gelände bekannt ist: sonst
    *  wartet jede Fenstererweiterung erst auf Metadaten. */
   warm(target, tt) {
-    if (!this.source.file) return;
+    if (!this.source.file || this.model.spatial) return; // dort s. openSteps
     const key = target.type === "z3d" ? "z3d" : winKey(target);
     const w = this.trail.get(key)?.win ?? this.firstWindow({ elevation: 0 }, target);
     const layers = [];
-    if (w.near || stdHeight(this.levels[w.lo]) < 1500) this.model.near.forEach((n) => layers.push([n.ds?.name, this.nearVars(n)]));
+    if (w.near || stdHeight(this.levels[w.lo]) < 1500) {
+      // Gelände noch unbekannt: bei NN-Bezug nur die oberste Schicht annehmen.
+      const from = target.mode === "agl" ? this.nearFrom(0, target) : -1;
+      this.model.near.slice(from).forEach((n) => layers.push([n.ds?.name, this.nearVars(n)]));
+    }
     for (let k = Math.max(0, w.lo - 1); k <= Math.min(this.levels.length - 1, w.hi + 1); k++) {
       layers.push([null, this.levelVars(this.levels[k])]);
     }
@@ -280,23 +344,43 @@ export class S3WindField extends WindField {
 
   /** Den weiteren Weg geradeaus anstoßen, ohne darauf zu warten -- höchstens
    *  so weit, wie der Wind in der Restzeit des Laufs noch trägt. */
-  lookAhead(last, lat, lon, tMs, win, tt) {
+  lookAhead(last, lat, lon, tMs, win, target, tt) {
     const dy = lat - last.lat, dx = lon - last.lon, d = Math.hypot(dy, dx);
     const dt = tMs - last.tMs;
     if (d < 1e-6 || d > 5 || !dt) return;
     const rest = Math.abs((dt > 0 ? this.span[1] : this.span[0]) - tMs);
-    const reach = Math.min(AHEAD_DEG, (d / Math.abs(dt)) * rest);
-    for (let s = 1; s <= reach; s++) {
-      const la = lat + (dy / d) * s, lo = lon + (dx / d) * s;
-      if (!this.inBBox(la, lo)) return;
-      for (const [a, b] of this.corners(la, lo)) {
-        this.point(a, b).then((pt) => {
-          const w = { ...win };
-          if (w.near) this.extendDown(pt, w);
-          return this.loadWindow(pt, w, tt);
-        }).catch(() => { /* Vorausladen ist nur Komfort */ });
+    if (this.model.spatial) {
+      const key = target.type === "z3d" ? "z3d" : winKey(target);
+      if (Math.abs(tMs - (this.aheadAt.get(key) ?? -Infinity)) < AHEAD_EVERY_MS) return;
+      this.aheadAt.set(key, tMs);
+      for (const min of AHEAD_MIN) {
+        const f = (Math.sign(dt) * Math.min(min * 60e3, rest)) / dt; // Vielfaches des letzten Schritts
+        const later = this.timeWeights(tMs + f * dt);
+        if (!later || !this.preload(lat + dy * f, lon + dx * f, win, target, later)) return;
+        if (min * 60e3 >= rest) return;
       }
+      return;
     }
+    const g = this.model.grid, [uy, ux] = this.model.unit;
+    // Schrittweite: ein Block weiter, in Nord-Süd- oder Ost-West-Richtung.
+    const step = 1 / Math.max(Math.abs(dy / d) / (uy * g), Math.abs(dx / d) / (ux * g));
+    const reach = Math.min(AHEAD_UNITS * step, (d / Math.abs(dt)) * rest);
+    for (let s = step; s <= reach; s += step) {
+      if (!this.preload(lat + (dy / d) * s, lon + (dx / d) * s, win, target, tt)) return;
+    }
+  }
+
+  /** Fenster an einem künftigen Ort anstoßen; false außerhalb des Gebiets. */
+  preload(lat, lon, win, target, tt) {
+    if (!this.inBBox(lat, lon)) return false;
+    for (const [a, b] of this.corners(lat, lon)) {
+      this.point(a, b).then((pt) => {
+        const w = { ...win, from: this.nearFrom(pt.elevation, target) };
+        if (w.near) this.extendDown(pt, w);
+        return this.loadWindow(pt, w, tt);
+      }).catch(() => { /* Vorausladen ist nur Komfort */ });
+    }
+    return true;
   }
 
   // --- Säule ----------------------------------------------------------------
@@ -329,8 +413,9 @@ export class S3WindField extends WindField {
       if (needW) l.w = at(l.layer, "w");
       if (met) { l.rh = at(l.layer, "rh"); l.clc = this.model.cloud ? at(l.layer, "clc") : NaN; }
     }
-    const near = !win.near ? [] : this.model.near.map((n, i) => {
-      const id = `n${i}`, l = { layer: id, z: elevation + n.h, u: at(id, "u"), v: at(id, "v") };
+    const from = win.from ?? 0;
+    const near = !win.near ? [] : this.model.near.slice(from).map((n, i) => {
+      const id = `n${from + i}`, l = { layer: id, z: elevation + n.h, u: at(id, "u"), v: at(id, "v") };
       l.lnP = lnPAt(pl, l.z);
       if (needT) l.T = n.t ? at(id, "T") + 273.15 : NaN;
       if (met) { l.rh = n.rh ? at(id, "rh") : NaN; l.clc = free[0]?.clc ?? NaN; }
@@ -361,7 +446,10 @@ export class S3WindField extends WindField {
 
   resolveColumn(pt, target, tt) {
     const col = this.snapshot(pt, pt.win.get(winKey(target)), tt);
-    if (col.gap || !col.hAgl.length) return { error: "Keine Modelldaten für Ort/Zeit" };
+    if (col.gap || !col.hAgl.length) {
+      // Regionale Gitter sind zum Rand hin leer (AROME ist gedreht gerechnet).
+      return { error: this.model.region ? "Rand des Modellgebiets erreicht (oder Datenlücke)" : "Keine Modelldaten für Ort/Zeit" };
+    }
     return { ...resolveOnTarget(col, target, NOW), col };
   }
 
@@ -403,6 +491,10 @@ export class S3WindField extends WindField {
   }
 }
 
+const stamp = (sec) => new Date(sec * 1000).toISOString().slice(0, 16).replace(":", "");
+/** …/2026/12/23/0900Z/2026-12-23T1500.om */
+const stepPath = (dataset, runSec, tSec) =>
+  `data_spatial/${dataset}/${stamp(runSec).replace(/-/g, "/").replace("T", "/")}Z/${stamp(tSec)}.om`;
 const winKey = (t) => `${t.type}|${t.mode ?? ""}|${t.value}`;
 const NOW = { ti: 0, tw: 0 }; // snapshot() liefert schon den Zeitpunkt
 const mod = (a, n) => ((a % n) + n) % n;

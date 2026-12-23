@@ -907,7 +907,7 @@ const wPrefixByModel = new Map();
 async function updateWDetection() {
   const modelKey = el("model").value;
   if (!wPrefixByModel.has(modelKey)) {
-    wPrefixByModel.set(modelKey, isS3Model(modelKey) ? "vertical_velocity"
+    wPrefixByModel.set(modelKey, isS3Model(modelKey) ? (MODELS[modelKey].w ? "vertical_velocity" : null)
       : await WindField.detectWVariable(modelKey));
   }
   wVarPrefix = wPrefixByModel.get(modelKey);
@@ -916,7 +916,7 @@ async function updateWDetection() {
   if (mLabel) {
     mLabel.querySelector("input").disabled = !wVarPrefix;
     mLabel.classList.toggle("off", !wVarPrefix);
-    mLabel.title = wVarPrefix ? "" : "Server liefert noch kein w für dieses Modell";
+    mLabel.title = wVarPrefix ? "" : "Für dieses Modell gibt es kein w";
   }
 }
 

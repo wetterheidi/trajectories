@@ -86,9 +86,41 @@ export const MODELS = {
     unit: [2, 29], // Zeilen × Spalten je Abruf, Vielfaches der Datei-Chunks
     levels: [1000, 925, 850, 700, 600, 500, 400, 300, 250, 200],
     cloud: false, // keine Bewölkung auf Druckflächen
+    w: true,
     near: [
       { h: 10, wind: "10m", t: "temperature_2m", rh: "relative_humidity_2m" },
       { h: 100, wind: "100m" },
+    ],
+  },
+  arome_france: {
+    source: "s3",
+    apiModel: "meteofrance_arome_france0025",
+    dataset: "meteofrance_arome_france0025",
+    label: "AROME France (0,025°)",
+    grid: 0.025,
+    gridMeters: 2500,
+    // Gitter 37,5–55,4° N, 12° W–16° O; Rand eine Zelle innen, damit alle vier
+    // Ecken existieren. Daten gibt es nur in einem Teil davon (geprüft
+    // 2026-12-23): bei 48° N von 10,2° W bis 14,2° O, südlich davon weniger.
+    region: { lat0: 37.5, lon0: -12, nLat: 717, nLon: 1121 },
+    bbox: { latMin: 37.5, latMax: 55.37, lonMin: -12, lonMax: 15.97 },
+    maxForecastH: 51,
+    stepSec: 3600,
+    // Eine Datei je Termin und Lauf (data_spatial), Kacheln 32 x 32 Punkte;
+    // 2 x 8 davon sind zusammen nur ~15 kB und kommen mit einer Anfrage.
+    spatial: { runEverySec: 10800 },
+    unit: [64, 256],
+    hsurfUnit: [40, 200],
+    levels: [1000, 950, 925, 900, 850, 800, 750, 700, 650, 600, 550, 500, 450, 400, 350, 300, 275, 250, 225, 200],
+    cloud: false,
+    w: false, // kein Vertikalwind im Datensatz -> kein „Modell-w (3D)“
+    near: [
+      { h: 10, wind: "10m", t: "temperature_2m", rh: "relative_humidity_2m" },
+      { h: 20, wind: "20m", t: "temperature_20m" },
+      { h: 50, wind: "50m", t: "temperature_50m" },
+      { h: 100, wind: "100m", t: "temperature_100m" },
+      { h: 150, wind: "150m", t: "temperature_150m" },
+      { h: 200, wind: "200m", t: "temperature_200m" },
     ],
   },
   gfs025: {
@@ -105,6 +137,7 @@ export const MODELS = {
     levels: [1000, 975, 950, 925, 900, 875, 850, 825, 800, 775, 750, 725, 700, 675, 650, 625, 600,
       575, 550, 525, 500, 475, 450, 425, 400, 375, 350, 325, 300, 275, 250, 225, 200],
     cloud: true,
+    w: true,
     near: [
       // Bodennahe Felder führt Open-Meteo beim GFS im 0,117°-Datensatz.
       { h: 10, wind: "10m", t: "temperature_2m", rh: "relative_humidity_2m",
