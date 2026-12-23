@@ -75,7 +75,7 @@
     </details>
 
     <div class="label diag-sec">Vergleich auf Druckflächen
-      <span class="hint">(öffentliche Open-Meteo-API, auch andere Modelle)</span></div>
+      <span class="hint">(Daten von Open-Meteo, auch andere Modelle)</span></div>
     <label class="model-row" id="plrow">
       <input type="checkbox" id="plon" />
       <span id="plchip" class="chip dot"></span>
@@ -180,12 +180,15 @@
       </p>
       <p class="hint">
         Vergleich auf Druckflächen (optional): gleiche Rechnung, aber mit dem Wind, den
-        die öffentliche Open-Meteo-API für das gewählte Modell anbietet — 10-m-Wind
+        Open-Meteo für das gewählte Modell anbietet — 10-m-Wind
         (Geländehöhe + 10 m) und die Druckflächen 1000–200 hPa auf ihrer geopotenziellen
         Höhe, dazwischen linear in der Höhe. Flächen unter dem Modellboden (Druck über
         dem Bodendruck) werden verworfen, unter 10 m gilt der 10-m-Wind. Horizontal
-        bilinear in Modellauflösung, zeitlich linear zwischen den Stunden. Daten:
-        Historical-Forecast-API, also wie oben die jeweils jüngsten Läufe aneinandergesetzt.
+        bilinear in Modellauflösung, zeitlich linear zwischen den Terminen
+        (stündlich, ECMWF 3-stündlich). Daten: wie oben die jeweils jüngsten Läufe
+        aneinandergesetzt. ECMWF, GFS und AROME kommen ohne Abruflimit aus Open-Meteos
+        S3-Archiv (ab Anfang 2024), die übrigen Modelle von der
+        Historical-Forecast-API, die die Zahl der Abrufe begrenzt.
         Der Unterschied zur Modelllevel-Spur desselben Modells zeigt, was die feinere
         vertikale Auflösung bringt; mit einem anderen Modell wird es ein Modellvergleich.
         „Unter Modellgelände“ heißt bei dieser Spur: unter dem Gelände des Gitterpunkts.

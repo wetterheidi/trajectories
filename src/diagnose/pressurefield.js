@@ -1,12 +1,16 @@
 // Vergleichs-Windfeld für die Diagnose: Wind auf Druckflächen plus 10 m aus
-// der öffentlichen Open-Meteo-API -- bewusst modellunabhängig (alles, was
+// den öffentlichen Open-Meteo-Daten -- bewusst modellunabhängig (alles, was
 // Open-Meteo dort hostet: ICON, ECMWF IFS, GFS, UKMO, AROME …). Zweck ist der
 // Vergleich „wie viel bringen die nativen Modelllevel?“ bzw. „wie schneidet
 // ein anderes Modell ab?“. Der Modelllevel-Rechenkern (src/windfield.js)
 // bleibt davon unberührt.
 //
 // Datenquellen (Stand 2026-12, per Stichprobe geprüft):
-// - historical-forecast-api: aneinandergesetzte jüngste Läufe, für alle
+// - S3-Bucket (Modelle mit `s3` unten, s. s3columns.js): ohne Aufruflimits,
+//   Archiv seit Ende 2023/Anfang 2024. Gerechnet wird genau wie mit der API;
+//   nur liegt ECMWF dort 3-stündlich (hier linear dazwischen, die API
+//   interpoliert selbst auf Stunden).
+// - historical-forecast-api (übrige Modelle): aneinandergesetzte jüngste Läufe, für alle
 //   Modelle oben mindestens bis 2026-06 zurück und bis zum laufenden Tag.
 //   Gegenstück zum Archiv des Modelllevel-Servers.
 // - single-runs-api: einzelne Läufe (`run=`), nur mit forecast_hours statt
@@ -18,9 +22,12 @@
 // boden (p >= Bodendruck) liefert die API extrapoliert (z. B. 1000 hPa auf
 // 186 m in den Alpen) -- die werden verworfen. Horizontal bilinear auf einem
 // regelmäßigen Gitter in Modellauflösung (cell_selection=nearest holt je
-// Gitterpunkt die nächste Modellzelle), zeitlich linear zwischen Stunden.
+// Gitterpunkt die nächste Modellzelle), zeitlich linear zwischen den Terminen.
 // Für Druckhöhen-Tracks (ADS-B) gibt windAt mit pHpa den Wind auf einer
 // Druckfläche: deren Höhe je Säule in ln p zwischen Bodendruck und Flächen.
+
+import { MODELS } from "../config.js";
+import { S3Columns } from "./s3columns.js";
 
 const HIST_API = "https://historical-forecast-api.open-meteo.com";
 const RUN_API = "https://single-runs-api.open-meteo.com";
@@ -36,16 +43,18 @@ const LEVELS = [1000, 975, 950, 925, 900, 875, 850, 825, 800, 775, 750, 700, 650
 // kostet so rund 600 Aufrufe. Deshalb wird sparsam nachgeladen (nur
 // fehlende Ecken) und beim Minutenlimit gewartet statt abgebrochen.
 const MAX_POINTS = 40;
+const MAX_POINTS_S3 = 120; // kein Kontingent, nur Häppchen für Fortschritt und Abbruch
 
 // grid = Gitterweite in Grad, auf dem hier interpoliert wird (≈ Modellauflösung).
+// s3 = Modell in ../config.js, dessen S3-Dateien statt der API gelesen werden.
 export const PL_MODELS = {
   icon_d2: { label: "ICON-D2", tiny: "D2", grid: 0.02 },
   icon_eu: { label: "ICON-EU", tiny: "EU", grid: 0.0625 },
   icon_global: { label: "ICON Global", tiny: "Glob", grid: 0.125 },
-  ecmwf_ifs025: { label: "ECMWF IFS 0,25°", tiny: "IFS", grid: 0.25 },
-  gfs_seamless: { label: "GFS (NOAA)", tiny: "GFS", grid: 0.25 },
+  ecmwf_ifs025: { label: "ECMWF IFS 0,25°", tiny: "IFS", grid: 0.25, s3: "ecmwf_ifs025" },
+  gfs_seamless: { label: "GFS (NOAA)", tiny: "GFS", grid: 0.25, s3: "gfs025" },
   ukmo_seamless: { label: "UKMO (Met Office)", tiny: "UKMO", grid: 0.09 },
-  meteofrance_arome_france: { label: "AROME France", tiny: "AROME", grid: 0.025 },
+  meteofrance_arome_france: { label: "AROME France", tiny: "AROME", grid: 0.025, s3: "arome_france" },
   knmi_harmonie_arome_europe: { label: "HARMONIE-AROME (KNMI)", tiny: "HARM", grid: 0.025 },
   // NOAA RRFS (Nachfolger von HRRR/NAM). Gitterweiten aus den Zellzentren,
   // die Open-Meteo liefert (Lambert-Gitter, ~3 km bzw. ~12 km). Archiv auf
@@ -59,14 +68,16 @@ const stdHeight = (p) => 44330.8 * (1 - (p / 1013.25) ** 0.190263);
 
 /** Druckflächen bis eine Fläche oberhalb der höchsten Fahrthöhe + Puffer
  *  (Hoch/Tief verschieben die Flächen um einige hundert Meter). */
-export function levelsFor(zMax) {
+export function levelsFor(zMax, levels = LEVELS) {
   const out = [];
-  for (const p of LEVELS) {
+  for (const p of levels) {
     out.push(p);
     if (stdHeight(p) > zMax + 1000) break;
   }
   return out;
 }
+
+const AHEAD_CELLS = [1.5, 3, 4.5, 6]; // S3, feine Gitter: so weit in Windrichtung vorausladen
 
 const D2R = Math.PI / 180;
 /** Warten, durch das AbortSignal abbrechbar. */
@@ -132,7 +143,24 @@ async function fetchOM(coords, hourly, { model, run, tMinMs, tMaxMs, signal, fet
 
 /** Liegt der Fahrtabschnitt in Raum und Zeit im Datenbestand des Modells?
  *  Prüft den 10-m-Wind an Start und Ende (eine kleine Anfrage). */
-export async function probePressureModel(modelKey, a, b, { run = null, signal } = {}) {
+export async function probePressureModel(modelKey, a, b, { run = null, signal, s3Opts } = {}) {
+  const { s3, grid: g } = PL_MODELS[modelKey];
+  if (s3 && !run) {
+    // Ein Gitterpunkt je Ende; der Termin davor bzw. danach muss Werte haben.
+    const at = async (p, last) => {
+      const src = new S3Columns(s3, s3Opts);
+      await src.init(p.tMs, p.tMs);
+      const w = await src.wind10(Math.round(p.lat / g), Math.round(p.lon / g));
+      const i = last && p.tMs / 1000 > src.times[0] ? 1 : 0;
+      return w[i] != null;
+    };
+    const [start, end] = await Promise.all([at(a, false), at(b, true)]);
+    signal?.throwIfAborted();
+    if (!start && !end) return { ok: false, note: "keine Daten für Ort/Zeit" };
+    if (!start) return { ok: false, note: "Start außerhalb der Daten" };
+    if (!end) return { ok: false, note: "Ende außerhalb der Daten" };
+    return { ok: true, note: "Open-Meteo-Archiv (S3)" };
+  }
   const res = await fetchOM([[a.lat, a.lon], [b.lat, b.lon]], ["wind_speed_10m"], {
     model: modelKey, run, tMinMs: a.tMs, tMaxMs: b.tMs, signal,
   });
@@ -152,7 +180,7 @@ export async function probePressureModel(modelKey, a, b, { run = null, signal } 
 }
 
 export class PressureField {
-  constructor(modelKey, { run = null, signal = null, fetchImpl, onWait } = {}) {
+  constructor(modelKey, { run = null, signal = null, fetchImpl, onWait, s3Opts } = {}) {
     this.m = PL_MODELS[modelKey];
     if (!this.m) throw new Error(`Unbekanntes Druckflächenmodell: ${modelKey}`);
     this.modelKey = modelKey;
@@ -163,10 +191,15 @@ export class PressureField {
     this.points = new Map(); // "iLat,iLon" -> Säule
     this.pending = new Map();
     this.times = null;
+    this.stepSec = 3600;
+    // Einzelläufe gibt es nur über die API.
+    this.s3 = this.m.s3 && !run ? new S3Columns(this.m.s3, s3Opts) : null;
   }
 
   init(zMax, tMinMs, tMaxMs) {
-    this.levels = levelsFor(zMax);
+    // S3: nur Flächen, die das Modell hat -- fehlende Dateien kosten Anfragen.
+    const have = this.s3 && MODELS[this.m.s3].levels;
+    this.levels = levelsFor(zMax, have ? LEVELS.filter((p) => have.includes(p)) : LEVELS);
     this.tMinMs = tMinMs;
     this.tMaxMs = tMaxMs;
   }
@@ -191,9 +224,10 @@ export class PressureField {
       for (const [x, y] of [[a, b], [a + 1, b], [a, b + 1], [a + 1, b + 1]]) want.set(`${x},${y}`, [x, y]);
     }
     const cells = [...want.values()];
-    for (let i = 0; i < cells.length; i += MAX_POINTS) {
-      await this.load(cells.slice(i, i + MAX_POINTS));
-      onProgress?.(Math.min(1, (i + MAX_POINTS) / cells.length));
+    const n = this.s3 ? MAX_POINTS_S3 : MAX_POINTS;
+    for (let i = 0; i < cells.length; i += n) {
+      await this.load(cells.slice(i, i + n));
+      onProgress?.(Math.min(1, (i + n) / cells.length));
     }
   }
 
@@ -202,7 +236,7 @@ export class PressureField {
     const missing = cells.filter(([a, b]) => !this.points.has(`${a},${b}`) && !this.pending.has(`${a},${b}`));
     if (missing.length) {
       const g = this.m.grid;
-      const job = (async () => {
+      const job = this.s3 ? this.loadS3(missing) : (async () => {
         for (let i = 0; i < missing.length; i += MAX_POINTS) {
           const chunk = missing.slice(i, i + MAX_POINTS);
           const res = await fetchOM(chunk.map(([a, b]) => [a * g, b * g]), this.vars(), {
@@ -217,6 +251,18 @@ export class PressureField {
     }
     const waits = cells.map(([a, b]) => this.pending.get(`${a},${b}`)).filter(Boolean);
     if (waits.length) await Promise.all(waits);
+  }
+
+  async loadS3(cells) {
+    this.s3Ready ||= this.s3.init(this.tMinMs, this.tMaxMs);
+    await this.s3Ready;
+    this.signal?.throwIfAborted();
+    this.times = this.s3.times;
+    this.stepSec = this.s3.stepSec;
+    await Promise.all(cells.map(async ([a, b]) => {
+      this.points.set(`${a},${b}`, await this.s3.column(a, b, this.levels));
+    }));
+    this.signal?.throwIfAborted();
   }
 
   store([a, b], r) {
@@ -236,7 +282,7 @@ export class PressureField {
     });
   }
 
-  /** Wind (u, v) in Höhe z (m NN) an einer Gittersäule zur Stunde ti. */
+  /** Wind (u, v) in Höhe z (m NN) an einer Gittersäule zum Termin ti. */
   column(pt, ti, z) {
     const z10 = pt.elev + 10, w10 = pt.w10[ti];
     if (!w10 || !Number.isFinite(z10)) return null;
@@ -277,6 +323,20 @@ export class PressureField {
     return { top: true };
   }
 
+  /** S3 auf feinem Gitter: die nächsten Zellen in Windrichtung schon holen,
+   *  sonst wartet die Spur außerhalb des Korridors an jeder Zelle neu. */
+  lookAhead(lat, lon, u, v) {
+    const g = this.m.grid, cell = this.idx(lat, lon).join(), speed = Math.hypot(u, v);
+    if (!this.s3 || g > 0.1 || speed < 0.5 || cell === this.aheadFrom) return;
+    this.aheadFrom = cell;
+    const cells = AHEAD_CELLS.flatMap((d) => {
+      const [a, b] = this.idx(lat + (v / speed) * d * g, lon + (u / speed) * d * g / Math.cos(lat * D2R));
+      return [[a, b], [a + 1, b], [a, b + 1], [a + 1, b + 1]];
+    });
+    const unique = [...new Map(cells.map((c) => [c.join(), c])).values()];
+    this.load(unique).catch(() => { /* wird bei Bedarf erneut geholt */ });
+  }
+
   /** Wind in Höhe z (m NN) -- oder, mit pHpa, auf dieser Druckfläche (dann
    *  wird z ignoriert und die Höhe der Fläche je Säule und Stunde bestimmt). */
   async windAt(lat, lon, z, tMs, pHpa = null) {
@@ -288,8 +348,8 @@ export class PressureField {
     if (corners.some(([x, y]) => !this.points.has(`${x},${y}`))) await this.load(corners);
     const t = tMs / 1000, times = this.times;
     if (!times?.length || t < times[0] || t > times.at(-1)) return { error: "Ende des Datenzeitraums erreicht" };
-    const ti = Math.min(Math.floor((t - times[0]) / 3600), times.length - 2);
-    const tw = (t - times[ti]) / 3600;
+    const ti = Math.min(Math.floor((t - times[0]) / this.stepSec), times.length - 2);
+    const tw = (t - times[ti]) / this.stepSec;
     const fy = lat / g - a, fx = lon / g - b;
     const wts = [(1 - fy) * (1 - fx), fy * (1 - fx), (1 - fy) * fx, fy * fx];
     let U = 0, V = 0, E = 0, B = 0;
@@ -312,6 +372,7 @@ export class PressureField {
       V += wts[k] * (c0.v + tw * (c1.v - c0.v));
       E += wts[k] * pt.elev;
     }
+    this.lookAhead(lat, lon, U, V);
     // below: GPS-Höhe unter dem (DEM-)Gelände bzw. Druckfläche unter dem
     // Boden (überwiegend) -- dann gilt der 10-m-Wind.
     return { u: U, v: V, below: pHpa != null ? B > 0.5 : z < E };

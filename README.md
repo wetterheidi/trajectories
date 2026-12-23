@@ -354,17 +354,25 @@ Vorhersage, „→ Vorhersage“ im Kopf des Hindcasts.
 - **Vergleich auf Druckflächen (optional):** Häkchen „10 m + Druckflächen“ und
   Modellwahl (ICON-D2/EU/Global, ECMWF IFS 0,25°, GFS, UKMO, AROME France,
   HARMONIE-AROME, RRFS CONUS und RRFS North America – RRFS erst ab ca.
-  2026-10 im Archiv). Daten von der öffentlichen **Historical-Forecast-API** von
-  Open-Meteo (jüngste Läufe aneinandergesetzt, mindestens bis 2026-06 zurück),
-  `src/diagnose/pressurefield.js`: 10-m-Wind auf Geländehöhe + 10 m, darüber
+  2026-10 im Archiv). Daten von Open-Meteo, jüngste Läufe aneinandergesetzt:
+  **ECMWF, GFS und AROME France aus dem S3-Bucket** (`src/diagnose/s3columns.js`,
+  ohne Aufruflimit, Archiv ab Anfang 2024), die übrigen von der öffentlichen
+  **Historical-Forecast-API** (mindestens bis 2026-06 zurück). Rechnung in
+  `src/diagnose/pressurefield.js`, für beide Quellen gleich: 10-m-Wind auf Geländehöhe + 10 m, darüber
   die Druckflächen 1000–200 hPa auf ihrer geopotenziellen Höhe, linear in der
   Höhe; Flächen mit p ≥ Bodendruck (von der API unter Gelände extrapoliert)
   werden verworfen. Horizontal bilinear auf einem Gitter in Modellauflösung
-  (`cell_selection=nearest`), zeitlich linear. Erst wird der Korridor entlang
+  (jeweils nächste Modellzelle), zeitlich linear zwischen den Terminen (ECMWF aus
+  S3 3-stündlich; die API interpoliert selbst auf Stunden). Die S3-Säule bildet
+  nach, was die API ableitet: Geländehöhe aus dem Copernicus-DEM, Bodendruck aus
+  dem Druck auf NN. Vergleich beider Wege am 2026-12-23 an 2-h-Fahrten aus 2024
+  und 2026: Wind zu gleichen Terminen höchstens 0,2 m/s verschieden; Endpunkte bei GFS und
+  AROME 10–60 m, bei ECMWF wegen der Zeitinterpolation 0,3–0,9 km auseinander. „GFS“ ist aus S3
+  das reine GFS; die API mischt in Nordamerika HRRR dazu. Erst wird der Korridor entlang
   des GPS-Tracks geladen, dann nur fehlende Ecken nach. Die Spur erscheint
   grün gepunktet als eigene Spalte (z. B. „EU·p“). Zweck: Gewinn der nativen
   Modelllevel gegenüber Druckflächen (gleiches Modell) bzw. Modellvergleich.
-  **Kontingent:** Die freie API zählt je Ort und je angefangene 10 Variablen
+  **Kontingent (nur API-Modelle):** Die freie API zählt je Ort und je angefangene 10 Variablen
   einen Aufruf (600/min, 5000/h, 10 000/Tag, je IP); eine ICON-D2-Fahrt kostet
   einige hundert. Beim Minutenlimit wartet die Seite 60 s und rechnet weiter,
   beim Stunden-/Tageslimit bricht sie mit Hinweis ab.

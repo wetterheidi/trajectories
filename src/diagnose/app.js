@@ -189,7 +189,7 @@ const selected = new Set(
 if (typeof saved.showArrows === "boolean") el("showArrows").checked = saved.showArrows;
 if (["csv", "geojson", "gpx", "kml"].includes(saved.downloadFmt)) el("downloadfmt").value = saved.downloadFmt;
 const pickedRuns = new Set(); // Schlüssel wie runKey()
-// Vergleich mit einem Druckflächenmodell (öffentliche Open-Meteo-API).
+// Vergleich mit einem Druckflächenmodell (Open-Meteo: S3 oder öffentliche API).
 // run = Laufbeginn (ms) für einen Einzellauf -- vorbereitet, für die
 // Druckflächen in der Oberfläche noch nicht wählbar; null = Archiv aus den jüngsten Läufen.
 const plState = {
@@ -825,7 +825,7 @@ async function runModel(k, gps, qne, signal, onProgress, run = null) {
   return alongTrack(windAt, count, gps, signal, onProgress);
 }
 
-/** Dasselbe auf Druckflächen + 10 m (öffentliche Open-Meteo-API). Erst den
+/** Dasselbe auf Druckflächen + 10 m (Open-Meteo: S3 oder öffentliche API). Erst den
  *  Korridor entlang des GPS-Tracks in wenigen Anfragen laden (30 % des
  *  Fortschritts), dann rechnen; was die Modellspur außerhalb braucht, lädt
  *  PressureField nach. */

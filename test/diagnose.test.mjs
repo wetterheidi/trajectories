@@ -4,7 +4,8 @@ import { computeAlongProfile } from "../src/integrator.js";
 import {
   detectFlight, diagStats, obsVel, dist, angleDiff, looksLikePressureAltitude, pressureAtPressureAltitude,
 } from "../src/diagnose/track.js";
-import { PressureField } from "../src/diagnose/pressurefield.js";
+import { PressureField, probePressureModel } from "../src/diagnose/pressurefield.js";
+import { S3Columns, surfacePressure } from "../src/diagnose/s3columns.js";
 import {
   buildHindcastGeoJSON, buildHindcastGPX, buildHindcastKML, parseHindcastGeoJSON, isHindcastGeoJSON,
 } from "../src/diagnose/export.js";
@@ -173,6 +174,51 @@ function profile(n, dtSec, zOf = () => 1000) {
   });
   check("Druckfl.: Spur läuft durch (Nachladen außerhalb des Korridors)", r.status === "ok" && r.points.at(-1).lon > 11.9);
   check("Druckfl.: kein Gitterpunkt doppelt geladen", points === pf2.points.size, `${points} geladen, ${pf2.points.size} verschieden`);
+}
+
+// --- Dasselbe aus S3-Dateien (s3columns.js), neue und alte Bauart ------------
+// Boden 500 m (DEM) bzw. 700 m (Modell), Druck auf NN 1013 hPa, Wind wie oben.
+{
+  const t0 = Date.parse("2026-12-12T00:00:00Z") / 1000, LEN = 104;
+  const std = (p) => 44330.8 * (1 - (p / 1013.25) ** 0.190263);
+  const ps = surfacePressure(1013, 10 + 0.0065 * 200, 500);
+  check("S3-Säule: Bodendruck in 500 m plausibel", ps > 950 && ps < 956, `${ps.toFixed(1)} hPa`);
+  for (const old of [false, true]) {
+    const reads = [];
+    const source = {
+      async file(path) {
+        const dims = /dem90/.test(path) ? [1200, 432000] : old ? [721 * 1440, LEN] : [721, 1440, LEN];
+        if (/_600hPa/.test(path)) throw Object.assign(new Error("fehlt"), { status: 404 });
+        return { getDimensions: () => dims };
+      },
+      async read(path, ranges) {
+        reads.push(path);
+        const n = ranges.reduce((a, [x, y]) => a * (y - x), 1), v = path.split("/")[2], p = +(v.match(/_(\d+)hPa/)?.[1] || 0);
+        if (/HSURF/.test(path)) return new Float32Array(n).fill(700);
+        if (/dem90/.test(path)) return new Float32Array(n).fill(500);
+        const at = v === "pressure_msl" ? 1013 : v === "temperature_2m" ? 10 : v.startsWith("geopotential") ? std(p)
+          : v.startsWith("wind_v") ? 0 : v === "wind_u_component_10m" ? 2 : p >= ps ? 99 : 2 + (std(p) - 500) / 100;
+        // Zeitlicher Gang nur im 10-m-Wind: +1 m/s je Termin seit t0.
+        const c0 = +path.match(/chunk_(\d+)/)[1] * LEN;
+        return Float32Array.from({ length: n }, (_, i) => (v === "wind_u_component_10m" ? 2 + (c0 + (i % LEN)) - t0 / 10800 : at));
+      },
+    };
+    const s3Opts = { source, metaImpl: async () => ({ chunk_time_length: LEN }) };
+    const name = `S3-Säule (${old ? "alte" : "neue"} Bauart)`;
+    const pf = new PressureField("ecmwf_ifs025", { s3Opts, fetchImpl: () => { throw new Error("API benutzt"); } });
+    pf.init(2500, t0 * 1000, (t0 + 7200) * 1000);
+    const low = await pf.windAt(48.1, 11.5, 505, (t0 + 5400) * 1000);
+    check(`${name}: 10-m-Wind auf DEM-Höhe, linear im 3-h-Schritt`, Math.abs(low.u - 2.5) < 1e-4 && !low.below, `u=${low.u}`);
+    const mid = await pf.windAt(48.1, 11.5, 2000, t0 * 1000);
+    check(`${name}: zwischen 850 und 700 hPa`, Math.abs(mid.u - 17) < 1e-3, `u=${mid.u?.toFixed(3)}`);
+    check(`${name}: fehlende Fläche wird übersprungen`, !reads.some((r) => /_600hPa/.test(r)) && pf.levels.includes(600));
+    const a = { lat: 48.1, lon: 11.5, tMs: t0 * 1000 }, b = { ...a, tMs: (t0 + 7200) * 1000 };
+    check(`${name}: Verfügbarkeit`, (await probePressureModel("ecmwf_ifs025", a, b, { s3Opts })).ok);
+    const arome = await probePressureModel("meteofrance_arome_france", { ...a, lon: 20 }, { ...b, lon: 20 }, { s3Opts });
+    check(`${name}: außerhalb des AROME-Gitters`, !arome.ok && /keine Daten/.test(arome.note));
+  }
+  const run = new PressureField("ecmwf_ifs025", { run: t0 * 1000 });
+  check("S3-Säule: Einzelläufe weiter über die API", run.s3 === null && S3Columns !== undefined);
 }
 
 // --- Druckhöhe (ADS-B) erkennen ----------------------------------------------
