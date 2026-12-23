@@ -102,10 +102,12 @@ class RangeBackend {
 
   /** Der Leser dekodiert Stück für Stück und würde sie auch so holen. Hier
    *  meldet er vorab alle an: sofort gleichzeitig starten. */
-  async collectPrefetchTasks(offset, size) {
-    const p = this.getBytes(offset, size);
-    p.catch(() => {}); // der Fehler kommt beim Warten bzw. Dekodieren an
-    return [async () => { await p; }];
+  async collectPrefetchRanges(ranges) {
+    return ranges.map(({ offset, size }) => {
+      const p = this.getBytes(offset, size);
+      p.catch(() => {}); // der Fehler kommt beim Warten bzw. Dekodieren an
+      return async () => { await p; };
+    });
   }
 
   async close() {}

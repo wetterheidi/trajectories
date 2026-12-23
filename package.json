@@ -19,7 +19,7 @@
     "vite-plugin-cesium": "^1.2.23"
   },
   "dependencies": {
-    "@openmeteo/file-reader": "^0.0.21",
+    "@openmeteo/file-reader": "0.1.0-alpha.1",
     "cesium": "^1.143.0",
     "chart.js": "^4.5.1",
     "meteokit": "file:../meteokit",

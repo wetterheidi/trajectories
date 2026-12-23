@@ -1,6 +1,7 @@
 import { defineConfig } from "vite";
 import cesium from "vite-plugin-cesium";
 import { fileURLToPath, URL } from "node:url";
+import { licensesPlugin } from "./scripts/licenses.mjs";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
 // Komponentenbibliothek meteokit: eigenes Repo, als `file:`-Abhängigkeit
@@ -16,7 +17,7 @@ const meteokit = fileURLToPath(new URL("../meteokit", import.meta.url));
  *  (deploy-vps.sh flattens vite-plugin-cesium’s nested dist/<base>/cesium). */
 export default defineConfig({
   base: "/",
-  plugins: [cesium()],
+  plugins: [cesium(), licensesPlugin(root)],
   // meteokit ist ein Quellpaket, kein vorgebautes Bundle: Vite würde es sonst
   // mit esbuild vorbündeln, das Vite-eigene Import-Suffixe wie `?inline`
   // (gramet-panel.js lädt so sein CSS) nicht kennt.

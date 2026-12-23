@@ -65,7 +65,10 @@ AROME France (0,025°), ECMWF IFS und GFS (je 0,25°) kommen aus Open-Meteos
 öffentlichem S3-Bucket `openmeteo` (AWS Open Data, CC BY 4.0): dieselben Werte wie die öffentliche
 API, aber ohne deren Aufruflimits (429), ohne Schlüssel und direkt aus dem
 Browser. Gelesen wird per HTTP-Range mit `@openmeteo/file-reader` (WASM, wird
-erst bei Bedarf geladen; Lizenz GPL-2.0-only).
+erst bei Bedarf geladen). Die Version ist fest eingetragen: ab `0.1.0-alpha.1`
+steht der Leser unter MIT, 0.0.x stand unter GPL-2.0-only und verträgt sich
+nicht mit der Apache-Lizenz von Cesium. Nicht auf 0.0.x zurückgehen, auch wenn
+npm die als `latest` führt.
 
 - **AROME-Gebiet:** Westeuropa mit Alpen. Nach Osten reichen die Daten bei 48° N
   nur bis 14,2° O (45° N: 13,6°, 52° N: 15,3°), der Rest des Gitters ist leer.
@@ -431,6 +434,13 @@ Vorhersage, „→ Vorhersage“ im Kopf des Hindcasts.
 - **Geometrie:** Kugelgeometrie mit cos(Breite)-Korrektur der Längenverlagerung.
 - **Grenzen:** Am Rand des Modellgebiets, am Ende des Datenzeitraums oder bei
   Datenlücken stoppt die Trajektorie mit sichtbarem Grund statt zu extrapolieren.
+
+## Lizenzhinweise
+
+`lizenzen.html` (verlinkt unten im Panel beider Seiten) nennt die mitgelieferten
+Bibliotheken samt Lizenztexten. `scripts/licenses.mjs` erzeugt sie bei jedem
+Build aus `package-lock.json` und `node_modules`. Von Hand zu pflegen ist dort
+nur die Liste der direkt von unpkg geladenen Bibliotheken (`CDN`).
 
 ## Struktur
 
