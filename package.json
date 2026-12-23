@@ -20,7 +20,7 @@
   },
   "dependencies": {
     "@openmeteo/file-reader": "0.1.0-alpha.1",
-    "cesium": "^1.143.0",
+    "cesium": "^1.148.1",
     "chart.js": "^4.5.1",
     "meteokit": "file:../meteokit",
     "mgrs": "^2.2.0"
