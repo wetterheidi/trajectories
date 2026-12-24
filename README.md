@@ -94,7 +94,7 @@ npm die als `latest` führt.
   `spatial` in `src/config.js`), je Termin aus dem jüngsten Lauf, der ihn
   enthält. Open-Meteo hebt diese Dateien rund 8 Tage auf (Stand 2026-12-23),
   das reicht für den Rückblick von 7 Tagen.
-- **Technik:** `src/s3source.js` (Dateizugriff, Verteilung auf mehrere
+- **Technik:** `meteokit/s3source` (gemeinsam mit dronecast, angemeldet in `src/s3source.js`; Dateizugriff, Verteilung auf mehrere
   Hostnamen wegen des Verbindungslimits im Browser, ETag-Prüfung bei
   Lauf-Updates), `src/s3field.js` (`S3WindField`, erbt Interpolation und
   Zielflächen von `WindField`), Modelle mit `source: "s3"` in `src/config.js`.
