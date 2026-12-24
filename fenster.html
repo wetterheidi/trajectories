@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="de" data-wh-theme="dark" class="nomap fenster">
+<head>
+  <!-- Fenster des cockpit: GRAMET (?view=gramet) oder Trajektorienverlauf
+       (?view=altprofile) des trajectories-Panels, s. src/fenster.js.
+       Die beiden Hüllen unten entsprechen denen in index.html. -->
+  <script>try { if (localStorage.getItem('cockpit-theme') === 'light') document.documentElement.dataset.whTheme = 'light'; } catch (e) {}</script>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>trajectories — Fenster</title>
+  <link rel="stylesheet" href="./css/style.css" />
+</head>
+<body>
+  <div id="fenster-status" class="hint">Warte auf das trajectories-Panel …</div>
+
+  <div id="altprofile" hidden>
+    <div id="altprofile-dockbar">
+      <button id="altprofile-dockmode" type="button">⤢</button>
+      <span class="gm-grip" aria-hidden="true"></span>
+    </div>
+    <div class="altprofile-head">
+      <span>Werte entlang der aktiven Trajektorie</span>
+      <select id="altprofile-height" aria-label="Trajektorie (Höhe)"></select>
+      <!-- Nur sichtbar, wenn an der aktiven Höhe mehrere Methoden vorliegen
+           (Methodenvergleich) UND Expertenmodus an ist oder es genau dieser
+           Vergleich ist, der die Auswahl nötig macht -- s. app.js
+           `syncAltProfileMethodSelect()`. -->
+      <select id="altprofile-method" aria-label="Methode" hidden></select>
+      <button id="altprofile-xaxis" type="button" class="toggle-chip" title="Zeit/Distanz umschalten">Zeit</button>
+      <button id="altprofile-deltap" type="button" class="toggle-chip" title="Drucktendenz ein-/ausblenden">Δp</button>
+      <button id="altprofile-w" type="button" class="toggle-chip" title="Vertikalgeschwindigkeit ein-/ausblenden">w</button>
+      <span class="hint" id="altprofile-hint"></span>
+      <span class="stale-flag" id="altprofile-stale" hidden>Einstellungen geändert — zeigt den vorigen Lauf</span>
+      <button id="altprofile-close" title="Schließen">×</button>
+    </div>
+    <div id="altprofile-body"></div>
+  </div>
+
+  <div id="gramet" hidden>
+    <div id="gramet-dockbar">
+      <button id="gramet-dockmode" type="button">⤢</button>
+      <span class="gm-grip" aria-hidden="true"></span>
+    </div>
+    <gramet-panel no-close></gramet-panel>
+  </div>
+
+  <script type="module" src="./src/fenster.js"></script>
+</body>
+</html>

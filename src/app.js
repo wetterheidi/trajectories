@@ -23,6 +23,7 @@ import { sleetMetar } from "meteokit/precipphase";
 import { initCockpitSync, initCockpitPrefs } from "./cockpitSync.js";
 import { initThemeToggle } from "./themeToggle.js";
 import { initCockpitMap } from "./cockpitMap.js";
+import { initCockpitWindows, runForWindow, WINDOWED } from "./cockpitWindows.js";
 import {
   fillMissingMet, markersMissingMet, addMissingStartMarkers, dropIncompleteStartMarkers,
 } from "./metfill.js";
@@ -56,6 +57,8 @@ const runSel = {
 };
 // cockpit-Panel ohne Karte: Veröffentlichen an die cockpit-Karte (s. unten)
 let cockpitMap = { publish() {} };
+// GRAMET und Trajektorienverlauf als eigene Fenster des cockpit (s. unten)
+let cockpitWindows = { publish() {}, open() {} };
 
 // Maximale Trajektoriendauer je Rechenmodus. Die Browser-Berechnung fragt das
 // Windfeld direkt über die Live-API ab (wie dronecast) und reicht damit so
@@ -309,6 +312,7 @@ function applyStale() {
   el("v3d-stale").hidden = !stale;
   grametMod?.setStale(stale);
   altProfileMod?.setStale(stale);
+  cockpitWindows.publish();
 }
 
 function markStale() {
@@ -941,6 +945,8 @@ function onUnitsChange() {
   grametMod?.syncUnits({ height: unitState.height, wind: unitState.wind });
   altProfileMod?.syncUnits();
   cockpitMap.publish();
+  syncAltProfileHeightSelect();
+  cockpitWindows.publish();
   persist();
 }
 el("unitheight").addEventListener("change", onUnitsChange);
@@ -1038,6 +1044,7 @@ el("altprofile").addEventListener("enablemetextras", async () => {
 
 /** Trajektorienverlauf (wieder) öffnen, falls zu und Läufe vorhanden. */
 function reopenAltProfile() {
+  if (WINDOWED) return; // das Fenster bleibt offen und zieht selbst nach
   if (el("altprofile").hidden && state.altProfile?.runs?.length && !el("altprofilebtn").disabled) {
     el("altprofilebtn").click();
   }
@@ -2518,10 +2525,12 @@ function hideGramet() {
 
 /** Offenes GRAMET nachziehen (Höhenwechsel, Neuberechnung). */
 function refreshGramet() {
+  cockpitWindows.publish();
   if (grametMod?.isOpen() && grametAvailable()) grametMod.update(grametData());
 }
 
 el("grametbtn").addEventListener("click", async () => {
+  if (WINDOWED) return cockpitWindows.open("trajectories-gramet");
   if (!el("gramet").hidden) return hideGramet();
   if (!grametAvailable()) return;
   el("grametbtn").disabled = true;
@@ -2623,10 +2632,12 @@ function hideAltProfile() {
 
 /** Offenes Vertikalprofil nachziehen (Höhenwechsel, Neuberechnung). */
 function refreshAltProfile() {
+  cockpitWindows.publish();
   if (altProfileMod?.isOpen() && state.altProfile?.runs?.length) altProfileMod.update(altProfileData());
 }
 
 el("altprofilebtn").addEventListener("click", async () => {
+  if (WINDOWED) return cockpitWindows.open("trajectories-verlauf");
   if (!el("altprofile").hidden) return hideAltProfile();
   if (!state.altProfile?.runs?.length) return;
   el("altprofilebtn").disabled = true;
@@ -2681,6 +2692,10 @@ let hoverPt = null, hoverQueued = false;
 
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
+/** Liegt dieser Lauf auf der Karte? Verglichen wird das Ergebnis `r`: der
+ *  Trajektorienverlauf arbeitet auf Kopien der Läufe (s. state.altProfile). */
+const isShownRun = (run) => !!state.lastRuns?.runs?.some((x) => x.r === run.r);
+
 /** Wegpunkte der aktiven Pfad-Session in Layer-Pixeln, gecacht. Der Schlüssel
  *  aus Zoom und Pixelursprung deckt alles ab, was die Projektion verschieben
  *  kann -- billiger und lückenloser, als die passenden Kartenereignisse
@@ -2691,7 +2706,7 @@ function projectedPath() {
   // Karte liegt: nach einer Neuberechnung zeichnet die Karte schon die neuen
   // Linien, während das Panel bis zum nächsten `refreshGramet()` noch die
   // alten zeigt -- der Cursor zeigte dann irgendwohin.
-  if (!path || !state.lastRuns?.runs?.includes(path.run)) return null;
+  if (!path || !isShownRun(path.run)) return null;
   const o = map.getPixelOrigin();
   const key = `${map.getZoom()}|${o.x}|${o.y}`;
   if (projCache?.path !== path || projCache.key !== key) {
@@ -2776,7 +2791,7 @@ cursorSync.subscribe(({ at }) => {
 // und Popups fertig formatiert (Einheiten dieses Panels).
 cockpitMap = initCockpitMap({
   cursorSync,
-  pathIsCurrent: (path) => !!state.lastRuns?.runs?.includes(path.run),
+  pathIsCurrent: (path) => isShownRun(path.run),
   cursorLabel: (at) => `${fmtTime(at.t * 1000)}${Number.isFinite(at.z) ? ` · ${fmtHeight(at.z)} NN` : ""}`,
   buildData() {
     const rd = (x) => Math.round(x * 1e5) / 1e5;
@@ -2799,6 +2814,40 @@ cockpitMap = initCockpitMap({
     return runs.length || gpx.length ? { v: 1, runs, gpx } : null;
   },
 });
+
+// --- cockpit: GRAMET und Trajektorienverlauf als eigene Fenster -------------
+// Siehe cockpitWindows.js. Die Auswahlfelder des Verlaufs (Höhe, Methode)
+// führt weiter das Panel, das Fenster spiegelt sie nur.
+cockpitWindows = initCockpitWindows({
+  cursorSync,
+  currentRuns: () => state.lastRuns?.runs ?? [],
+  direction: () => state.lastRuns?.direction ?? 1,
+  onSelect(id, value) {
+    if (!["altprofile-height", "altprofile-method"].includes(id)) return;
+    el(id).value = value;
+    el(id).dispatchEvent(new Event("change"));
+  },
+  onMetExtras: () => el("altprofile").dispatchEvent(new CustomEvent("enablemetextras")),
+  snapshot() {
+    const hasRuns = !!state.lastRuns?.runs?.length;
+    const pack = (data) => data && { ...data, run: runForWindow(data.run) };
+    const select = (sel) => ({
+      options: [...sel.options].map((o) => ({ value: o.value, label: o.textContent })), value: sel.value, hidden: sel.hidden,
+    });
+    return {
+      hasRuns,
+      stale,
+      units: { height: unitState.height, wind: unitState.wind },
+      gramet: hasRuns && grametAvailable() ? pack(grametData()) : null,
+      altprofile: hasRuns ? pack(altProfileData()) : null,
+      heights: select(el("altprofile-height")),
+      methods: select(el("altprofile-method")),
+    };
+  },
+});
+if (WINDOWED) {
+  for (const id of ["grametbtn", "altprofilebtn"]) el(id).textContent += " ⧉";
+}
 
 /** Den Lauf, den das GRAMET zeigt, in den nicht verdeckten Teil der Karte
  *  einpassen. Die Verdeckung wird aus den tatsächlichen Rechtecken gemessen

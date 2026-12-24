@@ -746,7 +746,11 @@ function drawWindRow(svg, yr, { markers, x, M }) {
     const px = sxOf(m);
     if (px < nextPx || px > x.right) continue;
     const spd = Math.hypot(m.u, m.v), dir = (Math.atan2(-m.u, -m.v) * 180 / Math.PI + 360) % 360;
-    svg.append(placeWindBarb(px, yr.top + 14, spd * KT_PER_MS, dir, { size: CHART_BARB_SIZE, color: INK }));
+    svg.append(placeWindBarb(px, yr.top + 14, spd * KT_PER_MS, dir, {
+      size: CHART_BARB_SIZE, color: INK,
+      // Nachts ist die Tinte hell: ein weißer Rand machte die Fieder zum Klotz
+      halo: isDarkTheme() ? "#0b1220" : "#ffffff",
+    }));
     nextPx = px + step;
   }
   frame(svg, yr, x.right, M);

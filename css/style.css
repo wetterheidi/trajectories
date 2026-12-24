@@ -1053,3 +1053,11 @@ html.nomap #altprofile.docked #altprofile-dockbar,
 html.nomap #gramet.docked #gramet-dockbar { cursor: default; touch-action: auto; }
 html.nomap #altprofile .gm-grip, html.nomap #gramet .gm-grip,
 html.nomap #altprofile-dockmode, html.nomap #gramet-dockmode { display: none; }
+
+/* --- Fenster des cockpit (fenster.html) -----------------------------------
+   Nur die eine Ansicht, sie füllt das Fenster; verschieben, andocken und
+   schließen erledigt die Hülle. */
+html.fenster #gramet-dockbar, html.fenster #altprofile-dockbar,
+html.fenster #altprofile-close { display: none; }
+#fenster-status { padding: 14px 16px; font-size: 14px; }
+#fenster-status[hidden] { display: none; }
