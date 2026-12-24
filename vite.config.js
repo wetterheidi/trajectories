@@ -12,7 +12,8 @@ const root = fileURLToPath(new URL(".", import.meta.url));
 // Der App-Code importiert ausschließlich über `meteokit/…`.
 const meteokit = fileURLToPath(new URL("../meteokit", import.meta.url));
 
-/** vite-plugin-cesium hängt Cesium an jede Seite; die Fensterseite braucht es nicht. */
+/** vite-plugin-cesium hängt Cesium an jede Seite; die Fensterseite
+ *  lädt es selbst und nur für die 3D-Ansicht (src/fenster.js). */
 const noCesium = (page) => ({
   name: "no-cesium",
   transformIndexHtml: {
@@ -41,7 +42,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: fileURLToPath(new URL("./index.html", import.meta.url)),
-        // Fenster des cockpit (GRAMET, Trajektorienverlauf), s. src/fenster.js
+        // Fenster des cockpit (GRAMET, Trajektorienverlauf, 3D), s. src/fenster.js
         fenster: fileURLToPath(new URL("./fenster.html", import.meta.url)),
         diagnose: fileURLToPath(new URL("./diagnose/index.html", import.meta.url)),
       },

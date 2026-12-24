@@ -1,9 +1,9 @@
 <!DOCTYPE html>
 <html lang="de" data-wh-theme="dark" class="nomap fenster">
 <head>
-  <!-- Fenster des cockpit: GRAMET (?view=gramet) oder Trajektorienverlauf
-       (?view=altprofile) des trajectories-Panels, s. src/fenster.js.
-       Die beiden Hüllen unten entsprechen denen in index.html. -->
+  <!-- Fenster des cockpit: GRAMET (?view=gramet), Trajektorienverlauf
+       (?view=altprofile) oder 3D-Ansicht (?view=view3d) des trajectories-Panels,
+       s. src/fenster.js. Die Hüllen unten entsprechen denen in index.html. -->
   <script>try { if (localStorage.getItem('cockpit-theme') === 'light') document.documentElement.dataset.whTheme = 'light'; } catch (e) {}</script>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -42,6 +42,44 @@
       <span class="gm-grip" aria-hidden="true"></span>
     </div>
     <gramet-panel no-close></gramet-panel>
+  </div>
+
+  <div id="view3d" hidden>
+    <div class="v3d-head">
+      <span>3D-Ansicht</span>
+      <label class="v3d-ctl">Überhöhung
+        <input type="range" id="v3d-exagg" min="1" max="20" step="1" value="5" />
+        <span id="v3d-exagg-label" class="mono">×5</span>
+      </label>
+      <label class="v3d-ctl">Gelände
+        <select id="v3d-terrain">
+          <option value="reearth" selected>Re:Earth (frei)</option>
+          <option value="ion">Cesium World Terrain</option>
+          <option value="flat">flach</option>
+        </select>
+      </label>
+      <input type="password" id="v3d-token" placeholder="Cesium-Ion-Token" hidden />
+      <label class="v3d-ctl">Karte
+        <select id="v3d-imagery">
+          <option value="esri" selected>Esri Satellit (hybrid)</option>
+          <option value="osm">OpenStreetMap</option>
+        </select>
+      </label>
+      <span class="hint" id="v3d-mousehint">Ziehen = verschieben · Strg+Ziehen = kippen/drehen · Scrollen = Zoom</span>
+      <span id="v3d-note" class="hint"></span>
+      <span class="stale-flag" id="v3d-stale" hidden>Einstellungen geändert — zeigt den vorigen Lauf</span>
+    </div>
+    <div id="v3d-globe">
+      <div id="v3d-cam">
+        <button id="v3d-cam-in" title="Näher heran">+</button>
+        <button id="v3d-cam-out" title="Weiter weg">−</button>
+        <button id="v3d-cam-tiltdown" title="Flacher kippen">⤓</button>
+        <button id="v3d-cam-tiltup" title="Steiler von oben">⤒</button>
+        <button id="v3d-cam-left" title="Nach links drehen">⟲</button>
+        <button id="v3d-cam-right" title="Nach rechts drehen">⟳</button>
+        <button id="v3d-center" title="Auf die Trajektorien zentrieren">⌂</button>
+      </div>
+    </div>
   </div>
 
   <script type="module" src="./src/fenster.js"></script>

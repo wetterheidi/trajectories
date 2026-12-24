@@ -1,11 +1,12 @@
 /**
- * GRAMET und Trajektorienverlauf als eigene Fenster des cockpit – Panelseite.
+ * GRAMET, Trajektorienverlauf und 3D-Ansicht als eigene Fenster des cockpit –
+ * Panelseite.
  *
  * Gerechnet wird weiter im Panel (?nomap=1). Die Fenster (fenster.html,
  * src/fenster.js) sind eigene iframes ohne Karte und Rechenkern: sie bekommen
- * den gezeigten Lauf fertig und zeichnen ihn mit denselben Modulen wie die App
- * (gramet.js, altitudeprofile.js). Aktiv nur, wenn die Hülle ?windows=1
- * anhängt; sonst öffnen beide Ansichten wie bisher im Panel.
+ * den gezeigten Lauf (3D: alle Läufe) fertig und zeichnen ihn mit denselben
+ * Modulen wie die App (gramet.js, altitudeprofile.js, view3d.js). Aktiv nur,
+ * wenn die Hülle ?windows=1 anhängt; sonst öffnen sie wie bisher im Panel.
  *
  * Eigener Kanal (CHANNEL), nur Nachrichten, nichts gehalten:
  * - Fenster → Panel: "hello" {view} (schick mir den Stand), "view" {view, id}
@@ -38,10 +39,17 @@ function idOf(r) {
 export const runForWindow = ({ r, color, label, method, runSec, heightM, terrain }) =>
   ({ id: idOf(r), r, color, label, method, runSec, heightM, terrain });
 
+/** Daten der 3D-Ansicht (view3dData in app.js), Läufe ebenfalls ohne Layer. */
+export const view3dForWindow = ({ runs, ...rest }) => ({
+  ...rest,
+  runs: runs.map(({ r, color, label, dash }) =>
+    ({ id: idOf(r), color, label, dash, r: { points: r.points, markers: r.markers } })),
+});
+
 /**
  * @param {object} o
  * @param {object}   o.cursorSync
- * @param {Function} o.snapshot     () => Stand für die Fenster (strukturiert klonbar)
+ * @param {Function} o.snapshot     (views) => Stand für die offenen Fenster (strukturiert klonbar)
  * @param {Function} o.currentRuns  () => gezeigte Läufe
  * @param {Function} o.direction    () => 1 | -1
  * @param {Function} o.onSelect     (id, value) => void
@@ -56,7 +64,7 @@ export function initCockpitWindows({ cursorSync, snapshot, currentRuns, directio
   let timer = null;
   function publish() {
     if (timer || !views.size) return;
-    timer = setTimeout(() => { timer = null; bus.send("state", snapshot()); }, 0);
+    timer = setTimeout(() => { timer = null; bus.send("state", snapshot(views)); }, 0);
   }
 
   // --- Cursor: das Panel vermittelt zwischen Karte (cockpitMap.js) und Fenstern

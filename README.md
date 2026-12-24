@@ -230,15 +230,16 @@ offen gelassen.
 belegen dieselbe Fläche über der Karte, das Öffnen des einen schließt deshalb
 die anderen (wie die Vorhersageprodukte in droneforecast).
 
-**Im cockpit** öffnen GRAMET und Trajektorienverlauf statt im Panel je ein
-eigenes Fenster (Knöpfe mit „⧉“), beide dürfen zugleich offen sein. Das Fenster
-ist `fenster.html?view=gramet|altprofile`; gerechnet wird weiter nur im Panel,
+**Im cockpit** öffnen GRAMET, Trajektorienverlauf und 3D-Ansicht statt im Panel
+je ein eigenes Fenster (Knöpfe mit „⧉“), alle dürfen zugleich offen sein. Das
+Fenster ist `fenster.html?view=gramet|altprofile|view3d`; gerechnet wird weiter nur im Panel,
 das Läufe, aktive Höhe, „veraltet“ und Cursor über den Kanal
 `wetterheidi-trajectories` schickt (`src/cockpitWindows.js` ↔ `src/fenster.js`).
 Höhe wechseln und „einschalten und neu berechnen“ gehen auch vom Fenster aus.
 Das trajectories-Panel muss dafür offen sein; nach einem Neuladen ist neu zu
 rechnen. Die Hülle schaltet das mit `?windows=1` ein (ab 900 × 500 px), sonst
-bleibt alles wie oben. Die 3D-Ansicht liegt weiter im Panel.
+bleibt alles wie oben. Cesium lädt nur das 3D-Fenster; dessen Kamera bleibt
+stehen, solange der Startort gleich bleibt.
 
 Alle Ergebnisanzeigen — Karte, Ergebnisliste, Trajektorienverlauf, 3D-Ansicht
 und GRAMET — zeigen immer den **zuletzt gerechneten** Lauf; eine
@@ -480,7 +481,7 @@ nur die Liste der direkt von unpkg geladenen Bibliotheken (`CDN`).
 | `src/gramet.js` | GRAMET-Querschnitt entlang der aktiven Trajektorie (lazy, Web Component aus `meteokit/gramet`), Dock-Anordnung |
 | `src/cockpitMap.js` | cockpit-Panel ohne Karte (`?nomap=1`): veröffentlicht Läufe, GPX-Tracks und Cursor an die cockpit-Karte (`meteokit/layers`) |
 | `src/cockpitWindows.js` | Panelseite der cockpit-Fenster (`?windows=1`): Läufe, Auswahl und Cursor an `fenster.html` |
-| `fenster.html`, `src/fenster.js` | GRAMET bzw. Trajektorienverlauf als eigenes cockpit-Fenster, ohne Cesium und ohne Rechnung |
+| `fenster.html`, `src/fenster.js` | GRAMET, Trajektorienverlauf bzw. 3D-Ansicht als eigenes cockpit-Fenster, ohne Rechnung; Cesium nur für 3D |
 | `src/cursorsync.js` | Gemeinsame Positionsanzeige Karte ↔ GRAMET / Trajektorienverlauf (hält die eine Wegpunktliste, die alle benutzen) |
 | `test/` | Offline-Tests (Kreisschluss, Umkehrbarkeit, Bodenprüfung, Hindcast, Modellläufe, Bodenwetter/Schneeregen) + Live-Smoke-Test |
 

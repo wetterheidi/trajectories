@@ -32,8 +32,9 @@ let viewer = null;
 let lastData = null;   // { runs, start, modelElev }
 let zOffset = 0;       // Ellipsoid/Geoid/Modell-Abgleich (m), am Startpunkt kalibriert
 let terrainKind = "flat"; // tatsächlich aktive Quelle (nach evtl. Fallback)
-let calKey = null;     // wofür zOffset gilt: Startpunkt + Geländequelle
+let calKey = null;     // wofür zOffset gilt: Startpunkt, Modellhöhe, Geländequelle
 let wired = false;
+let runEntities = [];  // Entities der Läufe, ohne GPX (zum Zentrieren)
 
 const prefs = loadPrefs();
 
@@ -142,13 +143,13 @@ export async function show(data) {
     await setTerrain(prefs.terrain === "mapterhorn" ? "reearth" : (prefs.terrain || "reearth"));
   }
   await update(data);
-  flyToAll();
+  flyToRuns();
 }
 
 /** Zeichnet neue Läufe nach (Live-Modus, Neuberechnung bei offener Ansicht). */
 export async function update(data) {
   lastData = data;
-  const key = `${data.start?.lat},${data.start?.lon}|${terrainKind}`;
+  const key = `${data.start?.lat},${data.start?.lon},${data.modelElev}|${terrainKind}`;
   if (key !== calKey) {
     calKey = key;
     await recalibrate();
@@ -250,6 +251,7 @@ function redraw() {
     }
   }
 
+  runEntities = [...viewer.entities.values];
   drawGpx(H);
   viewer.scene.requestRender();
 }
@@ -316,8 +318,11 @@ function markerHtml(m, label) {
   return `<div style="font-variant-numeric:tabular-nums">${rows.filter(Boolean).join("<br>")}</div>`;
 }
 
-function flyToAll() {
-  if (viewer && viewer.entities.values.length) viewer.flyTo(viewer.entities);
+/** Auf die Trajektorien zentrieren; eigene GPX-Tracks (womöglich weit weg)
+ *  bestimmen den Ausschnitt nur, solange kein Lauf da ist. */
+function flyToRuns() {
+  if (!viewer?.entities.values.length) return;
+  viewer.flyTo(runEntities.length ? runEntities : viewer.entities);
 }
 
 function setNote(msg, isError = false) {
@@ -368,7 +373,7 @@ function wireControls() {
     setImagery(imagery.value);
   });
 
-  el("v3d-center").addEventListener("click", flyToAll);
+  el("v3d-center").addEventListener("click", flyToRuns);
   const deg = Math.PI / 180;
   const cam = {
     "v3d-cam-in": () => orbit(0, 0, 0.7),

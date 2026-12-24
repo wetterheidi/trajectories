@@ -1,6 +1,6 @@
 /**
  * Fenster des cockpit: GRAMET oder Trajektorienverlauf der aktiven Trajektorie
- * (fenster.html?view=gramet|altprofile). Rechnet keine Trajektorien, sondern
+ * oder 3D-Ansicht aller Läufe (fenster.html?view=gramet|altprofile|view3d). Rechnet keine Trajektorien, sondern
  * zeigt, was das trajectories-Panel schickt – Nachrichten s. cockpitWindows.js.
  */
 import { createLayerBus } from "meteokit/layers";
@@ -10,13 +10,35 @@ import { setUnits, unitState } from "./units.js";
 import * as cursorSync from "./cursorsync.js";
 
 const el = (id) => document.getElementById(id);
-const VIEW = new URLSearchParams(location.search).get("view") === "altprofile" ? "altprofile" : "gramet";
-const NAME = VIEW === "gramet" ? "das GRAMET" : "der Trajektorienverlauf";
-document.title = VIEW === "gramet" ? "Trajektorien-GRAMET" : "Trajektorienverlauf";
+const VIEWS = {
+  gramet: { title: "Trajektorien-GRAMET", name: "das GRAMET", load: () => import("./gramet.js") },
+  altprofile: { title: "Trajektorienverlauf", name: "der Trajektorienverlauf", load: () => import("./altitudeprofile.js") },
+  view3d: { title: "Trajektorien 3D", name: "die 3D-Ansicht", load: load3d },
+};
+const wanted = new URLSearchParams(location.search).get("view");
+const VIEW = Object.hasOwn(VIEWS, wanted) ? wanted : "gramet";
+const NAME = VIEWS[VIEW].name;
+document.title = VIEWS[VIEW].title;
 
 initThemeToggle(null);
 const bus = createLayerBus({ app: "trajectories-fenster", channel: CHANNEL });
-const modReady = VIEW === "gramet" ? import("./gramet.js") : import("./altitudeprofile.js");
+const modReady = VIEWS[VIEW].load();
+
+/** Cesium (mehrere MB) nur für die 3D-Ansicht: vite.config.js lässt es aus
+ *  dieser Seite heraus. Im Build ist es ein globales Skript, im Dev-Betrieb
+ *  ein gewöhnlicher Import von view3d.js. */
+async function load3d() {
+  const base = `${import.meta.env.BASE_URL}cesium/`;
+  const css = Object.assign(document.createElement("link"), { rel: "stylesheet", href: `${base}Widgets/widgets.css` });
+  document.head.prepend(css);
+  if (import.meta.env.PROD) {
+    await new Promise((resolve, reject) => {
+      document.head.append(Object.assign(document.createElement("script"),
+        { src: `${base}Cesium.js`, onload: resolve, onerror: reject }));
+    });
+  }
+  return import("./view3d.js");
+}
 
 function showStatus(text) {
   el("fenster-status").textContent = text;
@@ -49,6 +71,7 @@ async function apply(state) {
     return showStatus("Es gibt eine neue Version – bitte das cockpit neu laden.");
   }
   if (my !== latest) return; // schon ein neuerer Stand da
+  if (VIEW === "view3d") return apply3d(mod, state);
   if (!state?.hasRuns) {
     return showStatus(`Im trajectories-Panel „Trajektorien berechnen“ klicken, dann erscheint hier ${NAME}.`);
   }
@@ -77,6 +100,27 @@ async function apply(state) {
   if (el(VIEW).hidden) await mod.show(next);
   else await mod.update(next);
 }
+
+/** 3D-Ansicht: alle Läufe und eigene GPX-Tracks (die auch ohne Lauf). */
+async function apply3d(mod, state) {
+  const data = state?.view3d;
+  if (!data) return showStatus(`Im trajectories-Panel „Trajektorien berechnen“ klicken, dann erscheint hier ${NAME}.`);
+  setUnits(state.units);
+  el("fenster-status").hidden = true;
+  el("v3d-stale").hidden = !state.stale;
+  // Nur bei neuem Inhalt zeichnen: das leert die Szene samt offener Infobox
+  const { runs, ...rest } = data;
+  const key = JSON.stringify([runs.map((r) => [r.id, r.color, r.label, r.dash]), rest, state.units]);
+  if (key === shown) return;
+  shown = key;
+  // Anderer Startort: hinfliegen. Sonst bleibt die eingestellte Kamera.
+  const place = JSON.stringify(runs.length ? data.start : data.gpx.map((g) => g.name));
+  const fly = el(VIEW).hidden || place !== shownPlace;
+  shownPlace = place;
+  el(VIEW).hidden = false;
+  await (fly ? mod.show(data) : mod.update(data));
+}
+let shownPlace = "";
 
 function fillSelect(sel, { options, value, hidden }) {
   sel.hidden = hidden;

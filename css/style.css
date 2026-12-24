@@ -823,6 +823,10 @@ input[type="range"] { width: 100%; margin: 4px 0 8px; }
 }
 #v3d-close:hover { color: var(--wh-text, #0b0b0b); }
 #v3d-globe { flex: 1; min-height: 0; position: relative; }
+/* Details einer Zeitmarke: neben den Kamera-Knöpfen. Der Rahmen darin ist hell
+   ausgezeichnet; ohne color-scheme bekäme er nachts einen weißen Grund. */
+#v3d-globe .cesium-infoBox { right: 50px; }
+#v3d-globe .cesium-infoBox-iframe { color-scheme: light; }
 
 /* Kamera-Knöpfe: Bedienung ohne Maus (Trackpad, Touch). */
 #v3d-cam {

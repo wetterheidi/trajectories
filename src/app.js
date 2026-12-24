@@ -23,7 +23,7 @@ import { sleetMetar } from "meteokit/precipphase";
 import { initCockpitSync, initCockpitPrefs } from "./cockpitSync.js";
 import { initThemeToggle } from "./themeToggle.js";
 import { initCockpitMap } from "./cockpitMap.js";
-import { initCockpitWindows, runForWindow, WINDOWED } from "./cockpitWindows.js";
+import { initCockpitWindows, runForWindow, view3dForWindow, WINDOWED } from "./cockpitWindows.js";
 import {
   fillMissingMet, markersMissingMet, addMissingStartMarkers, dropIncompleteStartMarkers,
 } from "./metfill.js";
@@ -271,7 +271,7 @@ const state = {
   runCache: null,     // { pinSig, map }: berechnete Läufe über volle Neuberechnungen hinweg (s. runTrajectories)
   startMarker: null,
   running: false,
-  uploadLayers: L.layerGroup().addTo(map), // eigene GPX-Tracks, unabhängig von berechneten Trajektorien
+  uploadLayers: L.featureGroup().addTo(map), // eigene GPX-Tracks, unabhängig von berechneten Trajektorien
   uploads: new Map(), // id -> { name, color, layer, count }
 };
 
@@ -2348,7 +2348,7 @@ el("gpxupload").addEventListener("change", async (e) => {
       const { lines, points } = parseGPX(await file.text());
       const id = `up${++uploadSeq}`;
       const color = nextUploadColor();
-      const layer = L.layerGroup();
+      const layer = L.featureGroup(); // nicht layerGroup: getBounds() unten
       let count = 0;
       // L.polyline/circleMarker akzeptieren {lat,lon} direkt (L.latLng nutzt
       // .lon als Fallback für .lng), daher hier ohne Umformatierung.
@@ -2387,6 +2387,7 @@ el("gpxupload").addEventListener("change", async (e) => {
 function refreshView3dForGpx() {
   el("view3dbtn").disabled = !view3dAvailable();
   if (view3dMod && !el("view3d").hidden) view3dMod.update(view3dData());
+  cockpitWindows.publish();
 }
 
 // --- Overlays: immer nur eines ----------------------------------------------
@@ -2424,9 +2425,11 @@ function view3dAvailable() {
 // gpx: eigene Tracks (state.uploads) zur Mitanzeige, unabhängig von den
 // berechneten Läufen.
 function view3dData() {
+  const p0 = state.lastRuns?.runs?.[0]?.r.points[0];
   return {
     runs: state.lastRuns?.runs ?? [],
-    start: state.start,
+    // Start des gezeigten Laufs, nicht der evtl. schon verschobene Marker
+    start: p0 ? { lat: p0.lat, lon: p0.lon } : state.start,
     modelElev: state.altProfile?.runs?.[0]?.terrain?.[0] ?? state.startElevation,
     // Namen aus der GPX-Datei sind Fremddaten und laufen in Cesiums HTML-
     // InfoBox -- hier (einmalig) escapen, roh bleiben sie nur in state.uploads
@@ -2448,6 +2451,7 @@ function hide3D() {
 el("view3dbtn").addEventListener("click", async () => {
   if (!el("view3d").hidden) return hide3D();
   if (!view3dAvailable()) return;
+  if (WINDOWED) return cockpitWindows.open("trajectories-3d");
   el("view3dbtn").disabled = true;
   setStatus("Lade 3D-Ansicht …");
   try {
@@ -2815,7 +2819,7 @@ cockpitMap = initCockpitMap({
   },
 });
 
-// --- cockpit: GRAMET und Trajektorienverlauf als eigene Fenster -------------
+// --- cockpit: GRAMET, Trajektorienverlauf und 3D als eigene Fenster ---------
 // Siehe cockpitWindows.js. Die Auswahlfelder des Verlaufs (Höhe, Methode)
 // führt weiter das Panel, das Fenster spiegelt sie nur.
 cockpitWindows = initCockpitWindows({
@@ -2828,7 +2832,7 @@ cockpitWindows = initCockpitWindows({
     el(id).dispatchEvent(new Event("change"));
   },
   onMetExtras: () => el("altprofile").dispatchEvent(new CustomEvent("enablemetextras")),
-  snapshot() {
+  snapshot(views) {
     const hasRuns = !!state.lastRuns?.runs?.length;
     const pack = (data) => data && { ...data, run: runForWindow(data.run) };
     const select = (sel) => ({
@@ -2840,13 +2844,14 @@ cockpitWindows = initCockpitWindows({
       units: { height: unitState.height, wind: unitState.wind },
       gramet: hasRuns && grametAvailable() ? pack(grametData()) : null,
       altprofile: hasRuns ? pack(altProfileData()) : null,
+      view3d: views.has("view3d") && view3dAvailable() ? view3dForWindow(view3dData()) : null,
       heights: select(el("altprofile-height")),
       methods: select(el("altprofile-method")),
     };
   },
 });
 if (WINDOWED) {
-  for (const id of ["grametbtn", "altprofilebtn"]) el(id).textContent += " ⧉";
+  for (const id of ["grametbtn", "altprofilebtn", "view3dbtn"]) el(id).textContent += " ⧉";
 }
 
 /** Den Lauf, den das GRAMET zeigt, in den nicht verdeckten Teil der Karte
