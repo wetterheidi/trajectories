@@ -9,6 +9,7 @@ import { WindField } from "./windfield.js";
 import { fetchS3Meta, S3_HOSTS } from "./s3source.js";
 import { listRuns, fmtRun } from "./modelruns.js";
 import { computeTrajectory } from "./integrator.js";
+import { parseGPX } from "meteokit/gpx";
 import { xmlEsc, kmlColor, gpxHeader, gpxTrackColor, kmlCoords } from "./geoexport.js";
 import {
   setUnits, unitState, fmtHeight, fmtWind, heightUnit,
@@ -2301,59 +2302,6 @@ function escapeHtml(s) {
 function nextUploadColor() {
   const used = new Set([...state.uploads.values()].map((u) => u.color));
   return UPLOAD_COLORS.find((c) => !used.has(c)) ?? UPLOAD_COLORS[state.uploads.size % UPLOAD_COLORS.length];
-}
-
-/** Minimaler GPX-Parser: Tracks (trk/trkseg), Routen (rte) als Linien,
- *  eigenständige Wegpunkte (wpt) als Punkte. Fremdquellen liefern oft nur
- *  eines davon, daher werden alle drei toleriert. */
-function parseGPX(text) {
-  const doc = new DOMParser().parseFromString(text, "application/xml");
-  if (doc.getElementsByTagName("parsererror").length) {
-    throw new Error("kein gültiges XML/GPX");
-  }
-  // Roh (unescaped) -- Escaping passiert je einmal an der Verwendungsstelle
-  // (2D-Tooltip, 3D-InfoBox), nicht schon hier, sonst würde doppelt escaped.
-  const firstText = (node, tag) => node.getElementsByTagName(tag)[0]?.textContent?.trim() || null;
-  // `ele` (Meter) wird mitgenommen, wo vorhanden -- die 3D-Ansicht zeichnet
-  // Punkte mit Höhe erhaben, sonst auf das Gelände geklammert.
-  const eleOf = (node) => {
-    const v = node.getElementsByTagName("ele")[0]?.textContent;
-    const ele = v ? parseFloat(v) : NaN;
-    return Number.isFinite(ele) ? ele : null;
-  };
-  const linePts = (node, ptTag) => {
-    const pts = [];
-    for (const pt of node.getElementsByTagName(ptTag)) {
-      const lat = parseFloat(pt.getAttribute("lat"));
-      const lon = parseFloat(pt.getAttribute("lon"));
-      if (Number.isFinite(lat) && Number.isFinite(lon)) pts.push({ lat, lon, ele: eleOf(pt) });
-    }
-    return pts;
-  };
-
-  const lines = []; // { name, points: [{lat,lon,ele}, ...] }
-  const points = []; // { name, lat, lon, ele }
-
-  for (const trk of doc.getElementsByTagName("trk")) {
-    const pts = linePts(trk, "trkpt");
-    if (pts.length >= 2) lines.push({ name: firstText(trk, "name"), points: pts });
-  }
-  for (const rte of doc.getElementsByTagName("rte")) {
-    const pts = linePts(rte, "rtept");
-    if (pts.length >= 2) lines.push({ name: firstText(rte, "name"), points: pts });
-  }
-  for (const wpt of doc.getElementsByTagName("wpt")) {
-    if (wpt.parentNode !== doc.documentElement) continue; // nur freistehende Wegpunkte
-    const lat = parseFloat(wpt.getAttribute("lat"));
-    const lon = parseFloat(wpt.getAttribute("lon"));
-    if (Number.isFinite(lat) && Number.isFinite(lon)) {
-      points.push({ name: firstText(wpt, "name"), lat, lon, ele: eleOf(wpt) });
-    }
-  }
-  if (!lines.length && !points.length) {
-    throw new Error("keine Track-, Routen- oder Wegpunkte gefunden");
-  }
-  return { lines, points };
 }
 
 function renderGpxList() {
