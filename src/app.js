@@ -55,6 +55,12 @@ const runSel = {
   seq: 0,
   picked: new Map(),  // Initialisierung (s) -> Farbe, fest solange gewählt
 };
+// Abruf der Modelllauf-Angaben (loadMeta); hier oben, weil setStart() schon beim
+// Modulaufbau läuft und einen ausstehenden Wiederholungsversuch vorzieht.
+let metaSeq = 0;
+let metaTimer = null;
+let metaDelayS = 10;
+let metaError = ""; // gezeigte Meldung, damit nur sie wieder gelöscht wird
 // cockpit-Panel ohne Karte: Veröffentlichen an die cockpit-Karte (s. unten)
 let cockpitMap = { publish() {} };
 // GRAMET und Trajektorienverlauf als eigene Fenster des cockpit (s. unten)
@@ -303,11 +309,29 @@ let altProfileMod = null;
 // Zustand sichtbar gemacht: Berechnen-Knopf als Handlungsaufforderung, offene
 // Overlays mit Hinweis. Nichts verschwindet, aber nichts täuscht Aktualität
 // vor.
+// Dasselbe gilt nach einer gescheiterten oder abgebrochenen Berechnung: der
+// vorige Lauf bleibt überall stehen, auch in Karte und Ergebnisliste.
 let stale = false;
+// Zählt pfadbestimmende Änderungen: ändert sich während einer Berechnung etwas,
+// ist deren Ergebnis beim Eintreffen schon veraltet (s. clearStale).
+let changeSeq = 0;
+
+function paintRunButton() {
+  el("run").classList.toggle("stale", stale);
+  el("run").textContent = state.running ? "Abbrechen"
+    : stale ? "Trajektorien neu berechnen" : "Trajektorien berechnen";
+}
 
 function applyStale() {
-  el("run").classList.toggle("stale", stale);
-  el("run").textContent = stale ? "Trajektorien neu berechnen" : "Trajektorien berechnen";
+  paintRunButton();
+  const last = state.lastRuns;
+  const p0 = last?.runs?.[0]?.r.points[0];
+  el("results-stale").hidden = !stale || !p0;
+  if (p0) {
+    el("results-stale").textContent =
+      `Zeigt den vorigen Lauf: ${p0.lat.toFixed(3)}°N ${p0.lon.toFixed(3)}°E, ${fmtTime(last.t0Ms)}`;
+  }
+  el("download").textContent = stale && p0 ? "Vorigen Lauf herunterladen" : "Herunterladen";
   el("altprofile-stale").hidden = !stale;
   el("v3d-stale").hidden = !stale;
   grametMod?.setStale(stale);
@@ -316,6 +340,7 @@ function applyStale() {
 }
 
 function markStale() {
+  changeSeq++;
   // Vor dem ersten Lauf gibt es nichts, was veralten könnte.
   if (stale || !state.lastRuns) return;
   stale = true;
@@ -328,10 +353,29 @@ function markStaleUnlessLive() {
   if (!el("livemode").checked) markStale();
 }
 
-function clearStale() {
-  if (!stale) return;
-  stale = false;
+/** Neuer Lauf liegt vor. `seq`: Stand von changeSeq beim Start der Rechnung. */
+function clearStale(seq) {
+  const next = seq !== changeSeq;
+  if (!stale && !next) return;
+  stale = next;
   applyStale();
+}
+
+/** Berechnung gescheitert oder abgebrochen: der vorige Lauf steht noch. Im
+ *  Live-Modus gab es für Höhenänderungen bisher keinen Hinweis. */
+function runFailed(msg, isError) {
+  const kept = !!state.lastRuns?.runs?.length;
+  if (kept && el("livemode").checked) markStale();
+  setStatus(kept ? `${msg} Der vorige Lauf bleibt stehen.` : msg, isError);
+}
+
+/** Fehlertext für die Anzeige: Netzwerk- und JSON-Fehler formuliert jeder
+ *  Browser anders und englisch. */
+function errText(err) {
+  const m = err?.message || String(err);
+  if (/failed to fetch|load failed|networkerror/i.test(m)) return "keine Verbindung zum Server";
+  if (err instanceof SyntaxError) return "ungültige Antwort vom Server";
+  return m;
 }
 
 // Oberes Ende der Höhenbalken-Skala, in den Einstellungen wählbar (Default
@@ -715,7 +759,7 @@ async function loadRuns() {
   try {
     list = isS3Model(modelKey) ? [] : await listRuns(modelKey);
   } catch (err) {
-    error = err.message;
+    error = errText(err);
   }
   if (seq !== runSel.seq) return; // Modell wurde inzwischen gewechselt
   runSel.list = list;
@@ -1111,6 +1155,7 @@ function setStart(lat, lon) {
   persist();
   fetchStartElevation();
   markStale();
+  retryMeta();
   cockpit?.startSet(lat, lon);
 }
 
@@ -1236,17 +1281,31 @@ function updateSourceInfo() {
 onApiSourceChange(updateSourceInfo);
 
 // --- Zeitschieber aus meta.json des gewählten Modells -----------------------
-async function loadMeta() {
+// Ohne diese Angaben bleibt der Berechnen-Knopf gesperrt. Scheitert der Abruf,
+// wird er deshalb von selbst wiederholt: nach 10 s, dann in wachsenden
+// Abständen bis 60 s, sofort bei neuem Startpunkt oder wenn das Netz zurückkommt.
+function retryMeta() {
+  if (!state.meta && metaTimer) loadMeta({ retry: true });
+}
+window.addEventListener("online", retryMeta);
+
+async function loadMeta({ retry = false } = {}) {
   const modelKey = el("model").value;
   const model = MODELS[modelKey];
-  el("status").textContent = "Lade Modelllauf-Info …";
-  el("status").className = "";
+  const seq = ++metaSeq;
+  clearTimeout(metaTimer);
+  metaTimer = null;
+  if (!retry) {
+    metaDelayS = 10;
+    setStatus("Lade Modelllauf-Info …");
+  }
   try {
     const meta = isS3Model(modelKey) ? await fetchS3Meta(model.dataset)
       : await (await fetchWithFallback(API_BASES, `/data/${model.dataset}/static/meta.json`, {
         sourceKey: model.apiModel,
       })).json();
-    if (modelKey !== el("model").value) return; // Modell wurde inzwischen gewechselt
+    if (seq !== metaSeq) return; // Modell gewechselt oder neuer Versuch
+    if (!Number.isFinite(meta?.last_run_initialisation_time)) throw new Error("ungültige Antwort vom Server");
     // data_end_time endet bei S3 mit dem jüngsten (evtl. kurzen) Lauf.
     const t1 = isS3Model(modelKey)
       ? meta.last_run_initialisation_time + model.maxForecastH * 3600 : meta.data_end_time;
@@ -1266,12 +1325,17 @@ async function loadMeta() {
     refreshRunGaps();
     updateReachHint();
     timeline?.refresh();
-    el("status").textContent = "";
+    // beim Wiederholen nur die eigene Meldung löschen
+    if (!retry || el("status").textContent === metaError) setStatus("");
   } catch (err) {
-    if (modelKey !== el("model").value) return;
-    el("status").textContent = `Modelllauf-Info nicht erreichbar: ${err.message}`;
-    el("status").className = "error";
+    if (seq !== metaSeq) return;
+    if (!retry || el("status").textContent === metaError) {
+      metaError = `Modelllauf-Info nicht erreichbar: ${errText(err)}. Neuer Versuch folgt von selbst.`;
+      setStatus(metaError, true);
+    }
     state.meta = null;
+    metaTimer = setTimeout(retryMeta, metaDelayS * 1000);
+    metaDelayS = Math.min(60, metaDelayS * 2);
   }
   updateModelRunHint();
   updateRunButton();
@@ -1465,7 +1529,7 @@ function updateRunButton() {
 function setRunning(running) {
   state.running = running;
   const btn = el("run");
-  btn.textContent = running ? "Abbrechen" : "Trajektorien berechnen";
+  paintRunButton();
   btn.classList.toggle("running", running);
   updateRunButton();
 }
@@ -1626,20 +1690,15 @@ async function runTrajectoriesViaApi({
 }) {
   const abortCtrl = new AbortController();
   runAbortCtrl = abortCtrl;
-  const timeoutId = setTimeout(() => abortCtrl.abort(), 120000);
+  let timedOut = false;
+  const timeoutId = setTimeout(() => { timedOut = true; abortCtrl.abort(); }, 120000);
   setRunning(true);
   setProgress("indeterminate");
-  state.layers.clearLayers();
-  state.pinLayers.clearLayers();
-  state.pinRuns.clear();
-  state.pinKey = "";
-  el("results").innerHTML = "";
-  // Download/Vertikalprofil/3D/GRAMET NICHT hier schon abschalten und
-  // lastRuns/altProfile NICHT hier schon verwerfen: bricht die Anfrage ab
-  // (Timeout, Server-Fehler), sollen die vorigen, noch gültigen Ergebnisse
-  // bedienbar bleiben statt die Bedienelemente ohne Wiederherstellungsweg zu
-  // sperren (erst der Erfolgspfad unten ersetzt sie).
-  el("altprofile").hidden = true;
+  const seq0 = changeSeq;
+  const placeName = el("geocode")?.value.trim() ?? "";
+  // Linien, Ergebnisliste, Download, Vertikalprofil, 3D und GRAMET NICHT hier
+  // schon leeren: bricht die Anfrage ab (Timeout, Server-Fehler), bleibt der
+  // vorige Lauf überall stehen (erst der Erfolgspfad unten ersetzt ihn).
   state.live = null;
   setStatus("API: lade Trajektorien …");
 
@@ -1706,12 +1765,18 @@ async function runTrajectoriesViaApi({
       dropIncompleteStartMarkers(runs);
     }
 
+    state.layers.clearLayers();
+    state.pinLayers.clearLayers();
+    state.pinRuns.clear();
+    state.pinKey = "";
+    el("results").innerHTML = "";
+    el("altprofile").hidden = true;
     for (const run of runs) attachRunLayer(run, state.layers);
     for (const run of runs) drawCasing(run.r, run.layer);
     for (const run of runs) drawTrajectory(run.r, run.color, run.label, run.dash, run.layer);
     for (const run of runs) reportResult(run);
 
-    state.lastRuns = { runs, modelKey, mode, t0Ms, duration, direction };
+    state.lastRuns = { runs, modelKey, mode, t0Ms, duration, direction, placeName };
     cockpitMap.publish();
     el("download").disabled = false;
     // Vertikalprofil: terrain_m from API (model orography along each path).
@@ -1733,15 +1798,12 @@ async function runTrajectoriesViaApi({
     refreshAltProfile();
     syncAltProfileHeightSelect();
     syncAltProfileMethodSelect();
-    clearStale();
+    clearStale(seq0);
     setStatus(`API: ${runs.length} Trajektorie(n) · ${fmtMs(ms)}${metNote}`);
   } catch (err) {
-    const ms = performance.now() - t0;
-    if (isAbort(err)) {
-      setStatus("Abgebrochen");
-    } else {
-      setStatus(`API-Fehler: ${err.message} · ${fmtMs(ms)}`, true);
-    }
+    if (timedOut) runFailed("API-Fehler: keine Antwort innerhalb von 2 Minuten.", true);
+    else if (isAbort(err)) runFailed("Abgebrochen.");
+    else runFailed(`API-Fehler: ${errText(err).replace(/\.$/, "")}.`, true);
   } finally {
     clearTimeout(timeoutId);
     setRunning(false);
@@ -1848,21 +1910,17 @@ async function runTrajectories() {
   const abortCtrl = new AbortController();
   runAbortCtrl = abortCtrl;
   setRunning(true);
-  state.layers.clearLayers();
-  el("results").innerHTML = "";
+  const seq0 = changeSeq;
+  const placeName = el("geocode")?.value.trim() ?? "";
   if (!scrub) {
-    // Full-Lauf: Pins verwerfen und frisch aufbauen.
-    state.pinLayers.clearLayers();
+    // Full-Lauf: Pins neu rechnen. Ihre Linien stehen noch; pinKey null heißt
+    // „auf jeden Fall neu zeichnen“, auch wenn erst ein späterer Lauf gelingt.
     state.pinRuns.clear();
-    state.pinKey = "";
+    state.pinKey = null;
   }
-  // Download/Vertikalprofil/3D/GRAMET NICHT hier schon abschalten und
-  // lastRuns/altProfile NICHT hier schon verwerfen (s. gleiche Begründung in
-  // runTrajectoriesViaApi oben): scheitert der Lauf (z. B. Windfeld-Abruf),
-  // bleiben die vorigen, noch gültigen Ergebnisse bedienbar statt die
-  // Bedienelemente ohne Wiederherstellungsweg zu sperren.
-  const altProfileWasOpen = !el("altprofile").hidden;
-  el("altprofile").hidden = true;
+  // Linien, Ergebnisliste und Ausgaben NICHT hier schon leeren (s. gleiche
+  // Begründung in runTrajectoriesViaApi oben): scheitert der Lauf (z. B.
+  // Windfeld-Abruf), bleibt der vorige überall stehen.
   setStatus("Berechne …");
   const t0 = performance.now();
   let doneActive = 0;
@@ -1942,12 +2000,15 @@ async function runTrajectories() {
       return run;
     };
     // Eine scheiternde Methode/Höhe soll die übrigen nicht mitreißen.
+    const errorLines = [];
+    let firstErr = null;
     const reportError = (labelText, color, err) => {
+      firstErr ??= err;
       const line = document.createElement("div");
       line.className = "result-line";
       line.innerHTML = `<span class="chip" style="background:${color}"></span>` +
-        `${labelText} <span class="note">Fehler: ${err.message}</span>`;
-      el("results").appendChild(line);
+        `${labelText} <span class="note">Fehler: ${errText(err)}</span>`;
+      errorLines.push(line);
     };
 
     // Aktive Läufe: entweder mehrere Höhen × eine Methode × ein Modelllauf
@@ -2005,6 +2066,15 @@ async function runTrajectories() {
       }
     }
 
+    // Gar nichts gelungen (z. B. kein Netz): wie ein Fehler des ganzen Laufs
+    if (firstErr && !activeRuns.length && !pinRunList.length) throw firstErr;
+
+    // Ab hier ersetzt der neue Lauf den vorigen
+    const altProfileWasOpen = !el("altprofile").hidden;
+    el("altprofile").hidden = true;
+    state.layers.clearLayers();
+    el("results").replaceChildren(...errorLines);
+
     // Zeichnen. Pins nur neu, wenn sich ihr Satz geändert hat — reines Ziehen
     // der aktiven Höhe lässt die Pins unangetastet (kein Flackern). Je Layer
     // zwei Durchgänge (erst alle weißen Unterlagen, dann alle Farblinien),
@@ -2026,7 +2096,7 @@ async function runTrajectories() {
     // Vertikalprofil und 3D-Ansicht spiegeln so das gesamte Bild.
     const runs = [...activeRuns, ...pinRunList].sort((a, b) => a.heightM - b.heightM);
     for (const run of runs) reportResult(run);
-    state.lastRuns = { runs, modelKey, mode, t0Ms, duration, direction };
+    state.lastRuns = { runs, modelKey, mode, t0Ms, duration, direction, placeName };
     cockpitMap.publish();
     el("download").disabled = runs.length === 0;
 
@@ -2053,7 +2123,7 @@ async function runTrajectories() {
     refreshAltProfile();
     syncAltProfileHeightSelect();
     syncAltProfileMethodSelect();
-    clearStale();
+    clearStale(seq0);
     // Scrub-Läufe sind sehr kurz und häufig — Zeit nur bei Full-Runs zeigen.
     if (!scrub) {
       setStatus(`${runs.length} Trajektorie(n) · ${fmtMs(performance.now() - t0)}`);
@@ -2061,11 +2131,8 @@ async function runTrajectories() {
       setStatus("");
     }
   } catch (err) {
-    if (isAbort(err)) {
-      setStatus("Abgebrochen");
-    } else {
-      setStatus(`Fehler: ${err.message} · ${fmtMs(performance.now() - t0)}`, true);
-    }
+    if (isAbort(err)) runFailed("Abgebrochen.");
+    else runFailed(`Berechnung gescheitert: ${errText(err).replace(/\.$/, "")}.`, true);
   } finally {
     setRunning(false);
     setProgress(null);
@@ -2890,13 +2957,12 @@ const DOWNLOAD_FORMATS = {
   kml: { ext: "kml", type: "application/vnd.google-earth.kml+xml", build: buildKML },
 };
 
-/** Ortsname aus dem Suchfeld fürs Dateinamen-Slug, wenn dort tatsächlich ein
- *  gesuchter/gewählter Ort steht (nicht nur eine eingetippte Koordinate oder
+/** Ortsname aus dem Suchfeld (Stand beim Rechnen) fürs Dateinamen-Slug, wenn
+ *  dort tatsächlich ein gesuchter/gewählter Ort steht (nicht nur eine eingetippte Koordinate oder
  *  leer) — sonst die Startkoordinate des Laufs (nicht die evtl. inzwischen
  *  verschobene Markerposition, damit der Name zu den heruntergeladenen Daten
  *  passt). */
-function downloadPlaceSlug(runs) {
-  const raw = el("geocode")?.value.trim() ?? "";
+function downloadPlaceSlug({ runs, placeName: raw = "" }) {
   const name = raw && !raw.startsWith("Koordinate") ? raw.split(",")[0].trim() : "";
   if (name) {
     const slug = name.normalize("NFKD").replace(/\p{Diacritic}/gu, "")
@@ -2919,7 +2985,7 @@ el("download").addEventListener("click", () => {
   const stamp = new Date(state.lastRuns.t0Ms).toISOString().slice(0, 16)
     .replace(/[-:]/g, "").replace("T", "_");
   const dir = state.lastRuns.direction > 0 ? "vw" : "rw";
-  const place = downloadPlaceSlug(state.lastRuns.runs);
+  const place = downloadPlaceSlug(state.lastRuns);
   a.download = `trajektorien_${state.lastRuns.modelKey}_${dir}_${place}_${stamp}Z.${fmt.ext}`;
   a.click();
   URL.revokeObjectURL(a.href);

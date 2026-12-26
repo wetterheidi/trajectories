@@ -248,11 +248,17 @@ wird der Zustand sichtbar gemacht, sobald sich etwas Pfadbestimmendes ändert
 (Startpunkt, Modell, Startzeit, Dauer, Richtung, Höhenreferenz, Methoden,
 Starthöhen, Markenabstand, Zusatzparameter, API-Schalter): der Berechnen-Knopf
 wird zur Handlungsaufforderung („Trajektorien neu berechnen"), offene Overlays
-bekommen ein Hinweisband. Bewusst wird nichts geschlossen — das nähme den
+bekommen ein Hinweisband, über der Ergebnisliste stehen Ort und Startzeit des
+gezeigten Laufs, und der Download heißt „Vorigen Lauf herunterladen“. Bewusst wird nichts geschlossen — das nähme den
 Kontext, ohne zu erklären, und die übrigen Anzeigen wären genauso alt. Ein
 reiner Wechsel der aktiven Höhe zählt nicht dazu: diese Trajektorie ist ja
 mitgerechnet. Im Live-Modus entfällt der Hinweis, weil dort ohnehin sofort neu
-gerechnet wird.
+gerechnet wird. Scheitert eine Berechnung oder wird sie abgebrochen, bleibt der
+vorige Lauf auf dieselbe Weise stehen.
+
+Berechnen geht erst, wenn die Angaben zum Modelllauf geladen sind. Scheitert
+dieser Abruf, wiederholt ihn die App von selbst (nach 10 s, dann in wachsenden
+Abständen bis 60 s, sofort bei neuem Startpunkt oder wenn das Netz zurück ist).
 
 **Expertenmodus** („Experte“ im Kopf) blendet die
 [Modellläufe](#bedienung), das Zahlenfeld für die Dauer und

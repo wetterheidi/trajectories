@@ -530,6 +530,8 @@ input[type="range"] { width: 100%; margin: 4px 0 8px; }
   white-space: nowrap;
 }
 .stale-flag[hidden] { display: none; }
+/* Über der Ergebnisliste: darf umbrechen, das Panel ist schmal. */
+#results-stale { border-radius: 6px; margin-top: 8px; white-space: normal; }
 
 #downloadrow { display: flex; gap: 8px; margin-top: 8px; }
 #downloadrow select { flex: none; }
