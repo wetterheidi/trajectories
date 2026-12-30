@@ -591,7 +591,7 @@ input[type="range"] { width: 100%; margin: 4px 0 8px; }
 
 .marker-tip { font-variant-numeric: tabular-nums; }
 
-#altprofilebtn, #view3dbtn, #grametbtn {
+#altprofilebtn, #view3dbtn, #open3dwx, #grametbtn {
   width: 100%;
   margin-top: 6px;
   padding: 6px;
@@ -602,7 +602,7 @@ input[type="range"] { width: 100%; margin: 4px 0 8px; }
   border-radius: 6px;
   cursor: pointer;
 }
-#altprofilebtn:disabled, #view3dbtn:disabled, #grametbtn:disabled {
+#altprofilebtn:disabled, #view3dbtn:disabled, #open3dwx:disabled, #grametbtn:disabled {
   color: var(--wh-text-3, #9c9b95);
   border-color: var(--wh-border, #c9c8c2);
   cursor: default;
@@ -887,7 +887,7 @@ input[type="range"] { width: 100%; margin: 4px 0 8px; }
   select, input[type="number"] { padding: 6px 8px; }
   .gpx-rm { font-size: 18px; padding: 2px 8px; }
   #run { padding: 12px; }
-  #download, #altprofilebtn, #view3dbtn, #grametbtn { padding: 10px; }
+  #download, #altprofilebtn, #view3dbtn, #open3dwx, #grametbtn { padding: 10px; }
   #heightbar { width: 76px; height: 240px; }
   #heightbar-labels { height: 240px; width: 140px; }
   .bar-marker { height: 26px; }

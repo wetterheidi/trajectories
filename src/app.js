@@ -10,6 +10,7 @@ import { fetchS3Meta, S3_HOSTS } from "./s3source.js";
 import { listRuns, fmtRun } from "./modelruns.js";
 import { computeTrajectory } from "./integrator.js";
 import { parseGPX } from "meteokit/gpx";
+import { has3dwx, open3dwx } from "./open3dwx.js";
 import { xmlEsc, kmlColor, gpxHeader, gpxTrackColor, kmlCoords } from "./geoexport.js";
 import {
   setUnits, unitState, fmtHeight, fmtWind, heightUnit,
@@ -1779,7 +1780,7 @@ async function runTrajectoriesViaApi({
 
     state.lastRuns = { runs, modelKey, mode, t0Ms, duration, direction, placeName };
     cockpitMap.publish();
-    el("download").disabled = false;
+    el("download").disabled = el("open3dwx").disabled = false;
     // Vertikalprofil: terrain_m from API (model orography along each path).
     state.altProfile = {
       runs: runs.map((run) => ({
@@ -2099,7 +2100,7 @@ async function runTrajectories() {
     for (const run of runs) reportResult(run);
     state.lastRuns = { runs, modelKey, mode, t0Ms, duration, direction, placeName };
     cockpitMap.publish();
-    el("download").disabled = runs.length === 0;
+    el("download").disabled = el("open3dwx").disabled = runs.length === 0;
 
     // Vertikalprofil: Modellgelände entlang jedes Pfades aus dem Punkt-Cache.
     // Im Vergleichsmodus als Overlay (ein Streifen, Gelände der Referenz).
@@ -2937,6 +2938,26 @@ el("download").addEventListener("click", () => {
   a.download = `trajektorien_${state.lastRuns.modelKey}_${dir}_${place}_${stamp}Z.${fmt.ext}`;
   a.click();
   URL.revokeObjectURL(a.href);
+});
+
+// Bahnen in 3DWx abfahren, beginnend mit der aktiven Höhe
+el("open3dwx").hidden = !has3dwx();
+el("open3dwx").addEventListener("click", async () => {
+  if (!state.lastRuns?.runs?.length) return;
+  const btn = el("open3dwx");
+  // buildGeoJSON schreibt die Bahnen in der Reihenfolge von runs
+  const data = {
+    geojson: buildGeoJSON(state.lastRuns),
+    // 3DWx lässt Bahnen mit nur einem Punkt weg (Start unter dem Gelände)
+    index: Math.max(0, state.lastRuns.runs.filter((r) => r.r.points.length > 1).findIndex((r) => r.heightM === activeHeight)),
+  };
+  btn.disabled = true;
+  try {
+    const problem = await open3dwx(data);
+    setStatus(problem ?? "In 3DWx geöffnet. Dieses Fenster offen lassen, bis die Fahrt dort erscheint.", !!problem);
+  } finally {
+    btn.disabled = !state.lastRuns?.runs?.length;
+  }
 });
 
 /** Trackname mit Start- und Zielhöhe (AMSL, in Metern wie die Höhenwerte in

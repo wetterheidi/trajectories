@@ -321,6 +321,22 @@ geladen) p, T und w.
 Zeitstempeln je Stützpunkt und allen Berechnungs-Metadaten in den properties,
 dazu die Zeitmarken als Points mit Wind), **GPX** oder **KML**.
 
+**In 3DWx abfahren** (`src/open3dwx.js`) öffnet https://3dwx.wetterheidi.de und
+fährt die Bahnen dort aus dem Ballonkorb ab, beginnend mit der aktiven Höhe. Alle
+gezeigten Bahnen gehen mit und stehen dort zur Auswahl.
+
+- **Zugriff:** 3DWx braucht das eigene Pförtner-Häkchen **3dwx**; weder
+  „trajectories“ noch „cockpit“ genügt. Der Klick prüft das vorher (das Favicon
+  von 3DWx liegt hinter dem Pförtner). Ohne Zugriff bleibt man hier und bekommt
+  einen Hinweis. Nur ein erlaubter Klick zählt dort als Besuch. Ist die Sitzung
+  abgelaufen, fragt 3DWx nach der Anmeldung und fährt danach weiter.
+- **Übergabe:** direkt von Fenster zu Fenster (`postMessage`), nichts läuft über
+  Server oder Adresszeile. Dieses Fenster muss dafür offen bleiben, bis 3DWx
+  geladen ist.
+- **Nur auf** `*.wetterheidi.de` (auch im cockpit) und lokal sichtbar, nicht auf
+  vps.mah.priv.at. Lokal testen: 3DWx mit `npx vite --port 5199` starten, hier
+  `VITE_3DWX_URL=http://localhost:5199 npm run dev`.
+
 ## Hindcast / Modellverifikation (`/diagnose/`)
 
 Eigene Seite mit gleichem Grundaufbau, aber Petrol statt Blau als
