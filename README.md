@@ -322,8 +322,9 @@ Zeitstempeln je Stützpunkt und allen Berechnungs-Metadaten in den properties,
 dazu die Zeitmarken als Points mit Wind), **GPX** oder **KML**.
 
 **In 3DWx abfahren** (`src/open3dwx.js`) öffnet https://3dwx.wetterheidi.de und
-fährt die Bahnen dort aus dem Ballonkorb ab, beginnend mit der aktiven Höhe. Alle
-gezeigten Bahnen gehen mit und stehen dort zur Auswahl.
+fährt die Bahnen dort aus dem Ballonkorb oder von außen ab, beginnend mit der aktiven
+Höhe. Alle gezeigten Bahnen gehen mit, sind dort als Linien in ihrer Farbe zu
+sehen und stehen zur Auswahl.
 
 - **Zugriff:** 3DWx braucht das eigene Pförtner-Häkchen **3dwx**; weder
   „trajectories“ noch „cockpit“ genügt. Der Klick prüft das vorher (das Favicon
