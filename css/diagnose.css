@@ -164,6 +164,8 @@ body.diag.resizing #map { pointer-events: none; }
 /* Höhe folgt der Panelbreite: 400 px Panel -> ~150 px, breit gezogen mehr,
    gedeckelt, damit drei Diagramme noch zusammen auf den Schirm passen. */
 .diag-chart { position: relative; aspect-ratio: 5 / 2; min-height: 150px; max-height: 38vh; }
+/* Richtungsabweichung: höher, damit die Marken der gespreizten Achse Platz haben */
+.diag-chart-dir { aspect-ratio: 5 / 3; min-height: 230px; }
 
 .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin: 4px 0 8px; }
 .grid3 label { display: flex; flex-direction: column; gap: 3px; font-weight: 600; min-width: 0; }

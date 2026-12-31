@@ -418,7 +418,7 @@ Vorhersage, „→ Vorhersage“ im Kopf des Hindcasts.
   Geschwindigkeits-Bias, mittlerer Richtungsfehler), Kompassrose am Readout
   (GPS-Kurs + Driftrichtung je Modell zum Zeitpunkt), Diagramme (Abstand,
   Geschwindigkeit, Richtungsabweichung Δ = Modell-Driftrichtung − GPS-Kurs in
-  −180…180° mit ±30°-Band; GPS-Fahrt 1,5–3 m/s blass, darunter ausgeblendet)
+  −180…180° mit ±30°-Band, Achse um 0° gespreizt (asinh, `AsinhScale`); GPS-Fahrt 1,5–3 m/s blass, darunter ausgeblendet)
   und Download. **GeoJSON/GPX/KML** (`src/diagnose/export.js`) enthalten
   GPS-Track und Modellspuren mit Höhe (über NN), Zeit und Farbe, um sie später
   ohne neue Rechnung anzuzeigen – z. B. per GPX auf der Vorhersageseite

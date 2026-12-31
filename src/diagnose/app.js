@@ -26,7 +26,28 @@ import {
   Chart, LineController, LineElement, PointElement, LinearScale, CategoryScale, Legend, Tooltip,
 } from "chart.js";
 
-Chart.register(LineController, LineElement, PointElement, LinearScale, CategoryScale, Legend, Tooltip);
+/** Vorzeichenbehaftete, um 0 gespreizte Achse (asinh): bis etwa ±DIR_LIN°
+ *  linear, darüber logarithmisch gestaucht. Ein echter Logarithmus scheidet
+ *  aus, weil die Richtungsabweichung 0 und negativ sein kann. */
+const DIR_LIN = 10;
+class AsinhScale extends LinearScale {
+  static id = "asinh";
+  static defaults = LinearScale.defaults;
+  buildTicks() {
+    return (this.ticks = this.options.tickValues.map((value) => ({ value })));
+  }
+  getPixelForValue(v) {
+    if (v === null || !Number.isFinite(+v)) return NaN;
+    const a = Math.asinh(this.min / DIR_LIN), b = Math.asinh(this.max / DIR_LIN);
+    return this.getPixelForDecimal((Math.asinh(v / DIR_LIN) - a) / (b - a));
+  }
+  getValueForPixel(px) {
+    const a = Math.asinh(this.min / DIR_LIN), b = Math.asinh(this.max / DIR_LIN);
+    return DIR_LIN * Math.sinh(a + this.getDecimalForPixel(px) * (b - a));
+  }
+}
+
+Chart.register(LineController, LineElement, PointElement, LinearScale, AsinhScale, CategoryScale, Legend, Tooltip);
 
 /* global L */
 
@@ -1054,6 +1075,8 @@ function drawCharts(keys) {
   ], windUnit(), { beginAtZero: true });
   // Richtung als Abweichung Modell − GPS (−180…180°): kein Sprung über Nord,
   // und echte Modellfehler stehen direkt als Abstand zur Nulllinie da.
+  // Achse um 0 gespreizt (AsinhScale), damit die häufigen kleinen
+  // Abweichungen nicht in der Mitte zusammenfallen.
   const faint = idx.map((i) => obs[i] && obs[i].spd < DIR_SURE_SPD);
   mk("chDir", labels, keys.map((k) => {
     const c = series(k).color, pc = faint.map((f) => (f ? fade(c, FAINT) : c));
@@ -1062,8 +1085,9 @@ function drawCharts(keys) {
       return o && w && o.spd > DIR_MIN_SPD ? Math.round(angleDiff(w.dir, o.dir)) : null;
     }), c, { ...scatter, pointBackgroundColor: pc, pointBorderColor: pc, pointBorderWidth: 0 });
   }), "Δ Richtung (°)", {
-    min: -180, max: 180,
-    ticks: { stepSize: 45, color: "#52514e", callback: (v) => (v > 0 ? `+${v}` : `${v}`) },
+    type: "asinh", min: -180, max: 180,
+    tickValues: [-180, -90, -30, -10, 0, 10, 30, 90, 180],
+    ticks: { autoSkip: false, color: "#52514e", callback: (v) => (v > 0 ? `+${v}` : `${v}`) },
     grid: { color: (c) => (c.tick.value === 0 ? "#8a8984" : "#eeede9") },
   }, [dirBandPlugin], (it) => `${it.dataset.label}: ${it.raw > 0 ? "+" : ""}${it.raw}°` +
     (faint[it.dataIndex] ? " (GPS langsam)" : ""));
