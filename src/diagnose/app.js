@@ -18,9 +18,10 @@ import { probeArchive, bboxCenter } from "./archive.js";
 import { PressureField, PL_MODELS, probePressureModel } from "./pressurefield.js";
 import { HINDCAST_FORMATS, isHindcastGeoJSON, parseHindcastGeoJSON } from "./export.js";
 import { saveBlob } from "../geoexport.js";
+import * as cursorSync from "../cursorsync.js";
 import {
   parseTrackGPX, detectFlight, obsVel, dist, speedDir, diagStats, angleDiff,
-  looksLikePressureAltitude, pressureAtPressureAltitude, leadSeries,
+  looksLikePressureAltitude, pressureAtPressureAltitude, heightsFromPressureAltitude, leadSeries,
 } from "./track.js";
 import {
   Chart, LineController, LineElement, PointElement, LinearScale, CategoryScale, Legend, Tooltip,
@@ -280,6 +281,7 @@ function renderModelList() {
     box.append(row);
   }
   renderPlRow();
+  syncGrametControls();
   updateRunButton();
 }
 
@@ -453,22 +455,29 @@ el("runsbox").addEventListener("toggle", () => { if (el("runsbox").open) loadRun
 /** Liegt der gewählte Abschnitt ganz im Modellgebiet? */
 function inModelArea(k) {
   const seg = segment();
-  if (!seg) return true;
+  return !seg || ptsInArea(k, state.track.points.slice(seg.i0, seg.i1 + 1));
+}
+
+function ptsInArea(k, pts) {
   const b = MODELS[k].bbox;
-  return state.track.points.slice(seg.i0, seg.i1 + 1)
+  return pts
     .every((p) => p.lat >= b.latMin && p.lat <= b.latMax && p.lon >= b.lonMin && p.lon <= b.lonMax);
 }
 
 /** Kann das Modell den gewählten Fahrtabschnitt rechnen? */
 function availability(k) {
+  const seg = segment();
+  return coverage(k, seg ? state.track.points.slice(seg.i0, seg.i1 + 1) : null);
+}
+
+/** Deckt das Modell (Archiv + Gebiet) diese Punkte ab? pts = null: kein Track. */
+function coverage(k, pts) {
   const a = state.archive[k];
   if (!a) return { ok: false, note: "prüfe Archiv …" };
   if (a.error) return { ok: false, note: "Server nicht erreichbar" };
   const archiveNote = `Archiv ab ${fmtDay(a.startSec * 1000)}`;
-  const seg = segment();
-  if (!seg) return { ok: true, note: archiveNote };
-  const pts = state.track.points.slice(seg.i0, seg.i1 + 1);
-  if (!inModelArea(k)) {
+  if (!pts) return { ok: true, note: archiveNote };
+  if (!ptsInArea(k, pts)) {
     return { ok: false, note: "außerhalb des Modellgebiets" };
   }
   const t0 = pts[0].tMs / 1000, t1 = pts.at(-1).tMs / 1000;
@@ -670,6 +679,8 @@ function markStale() {
   if (!state.results) return;
   el("run").textContent = "Diagnose neu berechnen";
   el("run").classList.add("stale");
+  grametStale = true;
+  grametMod?.setStale(true);
 }
 
 // --- GPS-Track zeichnen -----------------------------------------------------
@@ -711,13 +722,14 @@ function updateLegend(keys = []) {
 }
 
 /** Auf den Teil der Karte einpassen, den das Bedienfeld nicht verdeckt
- *  (rechts am Desktop, unten als Bottom-Sheet am Handy). */
+ *  (rechts am Desktop, unten als Bottom-Sheet am Handy) und auch nicht das
+ *  angedockte GRAMET. */
 function fitVisible(bounds) {
   const mapR = el("map").getBoundingClientRect(), pr = el("panel").getBoundingClientRect();
   const bottomSheet = pr.width > mapR.width * 0.8;
   map.fitBounds(bounds, {
     paddingTopLeft: [20, 20],
-    paddingBottomRight: bottomSheet ? [20, pr.height + 20] : [pr.width + 30, 20],
+    paddingBottomRight: bottomSheet ? [20, pr.height + 20] : [pr.width + 30, 20 + grametDockHeight()],
   });
 }
 
@@ -910,6 +922,7 @@ function clearResults() {
   cursor = null;
   for (const id of Object.keys(charts)) { charts[id].destroy(); delete charts[id]; }
   el("results").hidden = true;
+  if (!state.results) hideGramet(); // anderer Track geladen
   el("run").classList.remove("stale");
   el("run").textContent = "Diagnose berechnen";
 }
@@ -929,9 +942,7 @@ function drawResults() {
   drawModelTracks(keys);
   drawArrows();
   updateLegend(keys);
-  const bounds = L.latLngBounds(gps.map((p) => [p.lat, p.lon]));
-  for (const k of keys) models[k].points.forEach((p) => bounds.extend([p.lat, p.lon]));
-  fitVisible(bounds.pad(0.05));
+  fitResults();
 
   renderStats(keys);
   drawCharts(keys);
@@ -953,6 +964,18 @@ function drawResults() {
   el("tslider").value = "0";
   el("results").hidden = false;
   updateCursor();
+  grametStale = false;
+  grametMod?.setStale(false);
+  syncGrametControls();
+  refreshGramet();
+}
+
+/** GPS-Track und alle Modellspuren einpassen. */
+function fitResults() {
+  const { gps, models } = state.results;
+  const bounds = L.latLngBounds(gps.map((p) => [p.lat, p.lon]));
+  for (const k of resultKeys()) models[k].points.forEach((p) => bounds.extend([p.lat, p.lon]));
+  fitVisible(bounds.pad(0.05));
 }
 
 function drawModelTracks(keys) {
@@ -1213,8 +1236,8 @@ function mk(id, labels, datasets, yTitle, yOpt = {}, plugins = [], tipLabel = un
 for (const id of ["chSep", "chSpd", "chDir"]) el(id).addEventListener("mouseleave", () => hoverEnd(id));
 
 /** Zeitpunkt des Zeitschiebers auf Karte, Readout und Diagramme bringen.
- *  `source` = woher die Maus kommt ("map" | Diagramm-ID | null für den
- *  Schieber selbst); die übrigen Diagramme zeigen dann ihren Tooltip mit. */
+ *  `source` = woher die Maus kommt ("map" | "gramet" | Diagramm-ID | null für
+ *  den Schieber selbst); die übrigen Diagramme zeigen dann ihren Tooltip mit. */
 function updateCursor(source = null) {
   if (!state.results || !cursor) return;
   const { gps, models } = state.results;
@@ -1239,6 +1262,8 @@ function updateCursor(source = null) {
   el("readout").innerHTML = lines.join("<br>");
   drawRose(ov, resultKeys().map((k) => [k, models[k].wind[i]]));
   syncCharts(i, source);
+  const path = cursorSync.getPath();
+  if (path && source !== "gramet") cursorSync.setCursor(p.tMs / 1000 - path.waypoints[0].t, source || "slider");
 }
 
 const fmtDelta = (d) => `${d > 0 ? "+" : d < 0 ? "−" : "±"}${Math.abs(Math.round(d))}°`;
@@ -1375,6 +1400,141 @@ map.on("click", (e) => {
   if (i != null) showIndex(i, null);
 });
 
+// --- GRAMET entlang der Fahrt ------------------------------------------------
+// Dasselbe Modul wie auf der Vorhersageseite (src/gramet.js, lazy geladen),
+// nur ist der „Lauf“ hier der ausgewertete GPS-Abschnitt. Es gehört zum
+// angezeigten Ergebnis, nicht zu den Eingaben: nach einer Änderung zeigt es
+// wie Karte und Diagramme den vorigen Stand, mit Hinweisband.
+let grametMod = null;
+let grametStale = false;
+
+/** Modellauswahl und Knopf: alle ICON-Modelle, deren Archiv und Gebiet die
+ *  Fahrt abdecken; vorbelegt mit dem ersten, das auch gerechnet wurde. */
+function syncGrametControls() {
+  const r = state.results;
+  if (!r) return;
+  const sel = el("grametmodel");
+  const cov = Object.fromEntries(MODEL_ORDER.map((k) => [k, coverage(k, r.gps)]));
+  const usable = MODEL_ORDER.filter((k) => cov[k].ok);
+  const want = usable.includes(sel.value) ? sel.value
+    : usable.find((k) => r.models[k]) ?? usable[0] ?? "";
+  sel.replaceChildren(...MODEL_ORDER.map((k) => {
+    const o = new Option(cov[k].ok ? SHORT[k] : `${SHORT[k]} – ${cov[k].note}`, k);
+    o.disabled = !cov[k].ok;
+    return o;
+  }));
+  sel.value = want;
+  sel.disabled = !usable.length;
+  el("grametbtn").disabled = !usable.length;
+  syncGrametLabel();
+}
+
+function syncGrametLabel() {
+  el("grametbtn").textContent = el("gramet").hidden ? "GRAMET" : "GRAMET schließen";
+}
+
+function grametData() {
+  const r = state.results, modelKey = el("grametmodel").value;
+  // gramet.js merkt sich geladene Säulen je `r`-Objekt: eins je Modell, damit
+  // ein Modellwechsel hin und zurück nichts neu lädt.
+  r.gramet ??= {};
+  if (!r.gramet[modelKey]) {
+    // Die Wegachse zählt ganze Sekunden und muss ansteigen.
+    let last = -Infinity;
+    const points = r.gps.filter((p) => {
+      const t = Math.round(p.tMs / 1000);
+      if (t <= last) return false;
+      last = t;
+      return true;
+    });
+    r.gramet[modelKey] = { points };
+  }
+  const qne = r.altRef === "qne";
+  return {
+    // Ohne eigene Farbe nimmt meteokit sein kräftiges Magenta: das dunkle
+    // GPS_COLOR der Karte ginge auf dem blauen Himmel unter.
+    run: { r: r.gramet[modelKey], label: "GPS-Track", color: null },
+    modelKey, duration: (r.gps.at(-1).tMs - r.gps[0].tMs) / 3600e3, direction: 1,
+    dirLabel: qne ? "gefahren (Druckhöhe → NN umgerechnet)" : "gefahren",
+    zoomLabel: "um die Fahrt",
+    profileZ: qne ? heightsFromPressureAltitude : null,
+  };
+}
+
+function hideGramet() {
+  el("gramet").hidden = true;
+  syncGrametLabel();
+  if (cursorSync.getPath()) cursorSync.clearPath();
+}
+
+/** Offenes GRAMET nachziehen (neue Rechnung, anderes Modell). */
+function refreshGramet() {
+  if (el("gramet").hidden) return;
+  if (el("grametbtn").disabled) hideGramet();
+  else grametMod.update(grametData());
+}
+
+el("grametbtn").addEventListener("click", async () => {
+  if (!el("gramet").hidden) { hideGramet(); return; }
+  el("grametbtn").disabled = true;
+  try {
+    grametMod ??= await import("../gramet.js");
+  } catch (err) {
+    console.error(err);
+    setStatus("GRAMET nicht ladbar – vermutlich gibt es eine neue Version. Bitte die Seite neu laden.", true);
+    return;
+  } finally {
+    syncGrametControls();
+  }
+  if (!state.results || el("grametbtn").disabled) return; // inzwischen anderer Track
+  grametMod.syncUnits({ height: unitState.height, wind: unitState.wind });
+  grametMod.setStale(grametStale);
+  grametMod.show(grametData()); // zeigt Ladehinweis und Fehler selbst im Panel
+  syncGrametLabel();
+});
+el("grametmodel").addEventListener("change", refreshGramet);
+// × im Panel
+el("gramet").addEventListener("close", hideGramet);
+// Beim Öffnen und Umschalten die Spuren in die freie Kartenfläche einpassen,
+// beim Ziehen an der Höhe nicht (der Ausschnitt spränge sonst dauernd).
+el("gramet").addEventListener("grametlayout", (e) => {
+  if (e.detail.docked && e.detail.reason !== "resize" && state.results) fitResults();
+});
+
+/** Höhe des unten angedockten GRAMETs, 0 wenn zu oder in der Vollansicht. */
+function grametDockHeight() {
+  const g = el("gramet");
+  if (g.hidden) return 0;
+  const top = g.getBoundingClientRect().top, vh = window.innerHeight;
+  return top > vh / 3 ? vh - top : 0;
+}
+
+// Zeiger im GRAMET -> Zeitpunkt auf Karte und Diagrammen (Gegenrichtung s.
+// updateCursor). Verlässt er den Chart, bleibt der Zeitpunkt stehen.
+let grametPath = null;
+cursorSync.subscribe(({ source, at }) => {
+  const path = cursorSync.getPath();
+  if (path !== grametPath) {
+    grametPath = path;
+    if (path) updateCursor(); // frisch geladen: aktuellen Zeitpunkt zeigen
+  } else if (source === "gramet" && at) {
+    showIndex(indexAtTime(at.t * 1000), "gramet");
+  } else if (!source) {
+    hoverEnd("gramet");
+  }
+});
+
+/** GPS-Index, der dem Zeitpunkt am nächsten liegt. */
+function indexAtTime(tMs) {
+  const { gps } = state.results;
+  let lo = 0, hi = gps.length - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (gps[mid].tMs <= tMs) lo = mid; else hi = mid;
+  }
+  return tMs - gps[lo].tMs <= gps[hi].tMs - tMs ? lo : hi;
+}
+
 // --- Download (CSV / GeoJSON / GPX / KML) ---------------------------------
 function csvText() {
   const { gps, models } = state.results;
@@ -1460,6 +1620,7 @@ for (const id of ["unitheight", "unitwind", "unitdist"]) {
 /** Alles mit Einheiten neu beschriften -- ohne neu einzupassen und ohne den
  *  Zeitschieber zurückzusetzen. Die CSV bleibt bewusst in SI (m, m/s). */
 function applyUnits() {
+  grametMod?.syncUnits({ height: unitState.height, wind: unitState.wind });
   if (!state.track) return;
   drawGps(false);
   updateFlightHint();
@@ -1481,7 +1642,8 @@ const panelMax = () => Math.max(PANEL_W_MIN, Math.min(1100, window.innerWidth - 
 
 function setPanelWidth(w, store = true) {
   panelW = Math.round(Math.max(PANEL_W_MIN, Math.min(panelMax(), w)));
-  el("panel").style.setProperty("--panel-w", `${panelW}px`);
+  // am <body>, weil sich auch das GRAMET danach ausrichtet
+  document.body.style.setProperty("--panel-w", `${panelW}px`);
   el("panelwide").setAttribute("aria-pressed", String(panelW > PANEL_W_DEFAULT + 20));
   placeResizeHandle();
   if (store) persist();

@@ -1,9 +1,10 @@
 /**
- * GRAMET-Wetterquerschnitt entlang einer berechneten Trajektorie.
+ * GRAMET-Wetterquerschnitt entlang einer berechneten Trajektorie -- oder, auf
+ * der Hindcast-Seite (src/diagnose/app.js), entlang der gefahrenen Strecke.
  *
  * Eine von zwei bewusst getrennten Stellen der App, die die Komponenten-
  * bibliothek `meteokit` anfassen (die andere ist `altitudeprofile.js`) --
- * app.js kennt nur die Exporte hier unten bzw. dort. Genutzt werden hier
+ * die Seiten kennen nur die Exporte hier unten bzw. dort. Genutzt werden hier
  * genau drei Einstiegspunkte: die Web Component `<gramet-panel>`,
  * `meteokit/gramet` (Fetch + X-Achsen-Positionen) und `meteokit/units`
  * (Einheiten-Singleton der Bibliothek). Was die Bibliothek sonst noch
@@ -17,7 +18,7 @@
  * Eingebunden als `file:`-Abhängigkeit auf das Nachbar-Repo (s. package.json);
  * beide müssen nebeneinander ausgecheckt sein, auch beim Deploy-Build.
  *
- * Das Modul wird von app.js erst beim ersten Klick nachgeladen (lazy) --
+ * Das Modul wird von den Seiten erst beim ersten Klick nachgeladen (lazy) --
  * es zieht die gesamte GRAMET-Renderkette mit.
  */
 
@@ -234,7 +235,7 @@ function initDock() {
  *  Ebenenschalter und Bereichsumschalter und bricht sonst um. Die X-Achse
  *  zählt verstrichene Zeit ab dem linken Rand; welcher Zeitpunkt das ist,
  *  steht deshalb hier (bei Rückwärtsläufen ist links die Herkunft). */
-function subtitleFor({ run, modelKey, direction, hiddenMethods, hiddenWhat }, waypoints) {
+function subtitleFor({ run, modelKey, direction, dirLabel, hiddenMethods, hiddenWhat }, waypoints) {
   const t0 = new Date(waypoints[0].t * 1000);
   const t1 = new Date(waypoints[waypoints.length - 1].t * 1000);
   const dm = (d) => `${String(d.getUTCDate()).padStart(2, "0")}.${String(d.getUTCMonth() + 1).padStart(2, "0")}.`;
@@ -243,7 +244,7 @@ function subtitleFor({ run, modelKey, direction, hiddenMethods, hiddenWhat }, wa
   const span = dm(t0) === dm(t1)
     ? `${dm(t0)} ${hm(t0)}→${hm(t1)}Z`
     : `${dm(t0)} ${hm(t0)}Z→${dm(t1)} ${hm(t1)}Z`;
-  const dir = direction < 0 ? "rückw." : "vorw.";
+  const dir = dirLabel ?? (direction < 0 ? "rückw." : "vorw.");
   // Im Methodenvergleich zeigt GRAMET nur EINE Trajektorie je Höhe -- bei
   // teils deutlich auseinanderlaufenden Läufen soll das nicht unbemerkt
   // bleiben.
@@ -277,7 +278,10 @@ async function gridFor(run, modelKey, duration, waypoints) {
 }
 
 /** Panel mit der Cross-Section zum übergebenen Lauf füllen.
- *  `data = { run, modelKey, t0Ms, duration, direction, hiddenMethods, hiddenWhat }` (s. app.js). */
+ *  `data = { run, modelKey, t0Ms, duration, direction, hiddenMethods, hiddenWhat }` (s. app.js).
+ *  Für die gefahrene Strecke (Hindcast) zusätzlich: `dirLabel` statt
+ *  „vorw./rückw.“, `zoomLabel` für den Höhenbereich und `profileZ(grid, pos, z)`,
+ *  das Höhen ohne NN-Bezug (Druckhöhe) am geladenen Gitter in m NN umrechnet. */
 export async function update(data) {
   const panel = panelEl();
   if (!panel || !data?.run) return;
@@ -319,6 +323,7 @@ export async function update(data) {
   const pos = posOfPath(waypoints);
   cursorSync.setPath({ run, waypoints, pos });
 
+  const z = waypoints.map((w) => w.z);
   const prefs = loadPrefs();
   panel.update({
     grid: result.grid,
@@ -329,7 +334,7 @@ export async function update(data) {
     // konstruktionsbedingt nicht gegen die Wetterachse verrutschen.
     profile: {
       pos,
-      z: waypoints.map((w) => w.z),
+      z: data.profileZ ? data.profileZ(result.grid, pos, z) : z,
       // Kumulierte Strecke je Wegpunkt für den Zeit/Strecke-Umschalter der
       // Komponente -- aus derselben Liste, damit sie der echten (kurvigen)
       // Trajektorie folgt statt den Sehnen zwischen den Wetterspalten.
@@ -343,7 +348,7 @@ export async function update(data) {
     // Zoombereich folgt dem Profil statt einer Vorgabe; der Knopf heißt
     // entsprechend anders.
     maxHeight: null,
-    zoomLabel: "um die Trajektorie",
+    zoomLabel: data.zoomLabel ?? "um die Trajektorie",
     range: prefs.range ?? "zoom",
     layers: prefs.layers,
     xAxis: prefs.xAxis ?? "time",

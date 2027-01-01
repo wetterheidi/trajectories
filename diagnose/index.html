@@ -92,6 +92,13 @@
       <div class="label diag-sec">Vergleich</div>
       <div class="diag-tablewrap"><table id="stats" class="diag-table"></table></div>
 
+      <div class="label diag-sec">Wetter entlang der Fahrt
+        <span class="hint">(GRAMET zu Ort und Zeit des GPS-Tracks)</span></div>
+      <div id="grametrow">
+        <select id="grametmodel" aria-label="Modell für das GRAMET"></select>
+        <button id="grametbtn" class="secondary">GRAMET</button>
+      </div>
+
       <div class="label diag-sec">Zeitpunkt
         <span class="hint">(oder Maus über Spur bzw. Diagramm)</span></div>
       <input type="range" id="tslider" min="0" max="0" value="0" aria-label="Zeitpunkt entlang der Fahrt" />
@@ -205,6 +212,13 @@
         exportiert wird weiter die Druckhöhe.
       </p>
       <p class="hint">
+        GRAMET: Wetterquerschnitt entlang der gefahrenen Strecke. Jede Spalte zeigt die
+        Modellsäule am Ort des Ballons zur jeweiligen Uhrzeit, die Linie darin ist das
+        Höhenprofil aus dem Track (bei Druckhöhe mit dem Modelldruck in Höhe über NN
+        umgerechnet). Die Daten sind die jeweils jüngsten Läufe aneinandergesetzt, auch
+        wenn oben einzelne Modellläufe gewählt sind.
+      </p>
+      <p class="hint">
         Ein Ballon fährt mit dem Wind — die Abweichung der Modellspur ist also der
         aufsummierte Modellwindfehler entlang der Fahrt, ohne jede Korrektur.
         Rückblick nur so weit, wie das Archiv des Servers reicht (oben je Modell angezeigt).
@@ -218,6 +232,16 @@
       Für Vorhersagen: <a href="../">Windtrajektorien</a><br />
       <a href="../lizenzen.html" target="_blank" rel="noopener">Lizenzhinweise</a>
     </div>
+  </div>
+
+  <!-- GRAMET entlang der Fahrt: Hülle wie auf der Vorhersageseite (s. dort und
+       src/gramet.js), erst beim ersten Klick nachgeladen. -->
+  <div id="gramet" hidden>
+    <div id="gramet-dockbar">
+      <button id="gramet-dockmode" type="button">⤢</button>
+      <span class="gm-grip" aria-hidden="true"></span>
+    </div>
+    <gramet-panel></gramet-panel>
   </div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"

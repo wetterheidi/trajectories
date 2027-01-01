@@ -3,6 +3,7 @@
 import { computeAlongProfile } from "../src/integrator.js";
 import {
   detectFlight, diagStats, obsVel, dist, angleDiff, looksLikePressureAltitude, pressureAtPressureAltitude,
+  heightsFromPressureAltitude,
 } from "../src/diagnose/track.js";
 import { PressureField, probePressureModel } from "../src/diagnose/pressurefield.js";
 import { S3Columns, surfacePressure } from "../src/diagnose/s3columns.js";
@@ -236,6 +237,18 @@ function profile(n, dtSec, zOf = () => 1000) {
   let z = 900;
   const gpsZ = Array.from({ length: 300 }, () => ({ z: Math.round((z += 6 * rnd() - 2.5) * 10) / 10 }));
   check("GPS-Höhen nicht als Druckhöhe erkannt", !looksLikePressureAltitude(gpsZ));
+
+  // Druckhöhe -> Höhe über NN am GRAMET-Gitter: Atmosphäre, deren Druckflächen
+  // in Spalte 0 um 100 m, in Spalte 1 um 200 m über der Standardhöhe liegen.
+  const agl = [10, 200, 500, 1000, 2000, 4000], elev = [500, 800], off = [100, 200], nk = agl.length;
+  const zg = [], pg = [];
+  for (const c of [0, 1]) for (const h of agl) { zg.push(h); pg.push(100 * pressureAtPressureAltitude(elev[c] + h - off[c])); }
+  const grid = { nk, pos: [0, 600], elevation: elev, z: zg, p: pg };
+  const hz = heightsFromPressureAltitude(grid, [0, 300, 600, 900], [1500, 1500, 1500, 1500]);
+  check("Druckhöhe -> NN: Versatz je Spalte, dazwischen linear, am Ende geklemmt",
+    [1600, 1650, 1700, 1700].every((w, i) => Math.abs(hz[i] - w) < 8), hz.map((h) => h.toFixed(0)).join("/"));
+  const low = heightsFromPressureAltitude(grid, [0], [380])[0];
+  check("Druckhöhe -> NN: unter dem untersten Level fortgesetzt", Math.abs(low - 480) < 3, low.toFixed(1));
   check("GPS-Höhen in ganzen Metern nicht erkannt", !looksLikePressureAltitude(gpsZ.map((p) => ({ z: Math.round(p.z) }))));
   check("Zu wenige Höhensprünge: nicht erkannt", !looksLikePressureAltitude(pts((x) => x).slice(0, 10)));
 }

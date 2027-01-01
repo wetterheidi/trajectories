@@ -436,11 +436,23 @@ Vorhersage, „→ Vorhersage“ im Kopf des Hindcasts.
   das Serverarchiv reicht. Rundung im Export: Lage ~1 m, Höhe 1 m, Wind
   0,1 m/s / 1°.
   Die zuletzt gewählte Formatwahl liegt in `localStorage`.
+- **GRAMET entlang der Fahrt:** Wetterquerschnitt zu Ort und Zeit des
+  GPS-Tracks (nicht der Modellspur), dasselbe Modul wie auf der
+  Vorhersageseite (`src/gramet.js`, angedockt oder Vollansicht). Wählbar ist
+  jedes ICON-Modell, dessen Archiv und Gebiet die Fahrt abdecken, auch ohne
+  dass es gerechnet wurde. Immer aus den jüngsten Läufen aneinandergesetzt,
+  nicht aus gewählten Einzelläufen. Bei Druckhöhe (QNE) wird die Fahrtlinie mit
+  dem Modelldruck des Gitters in m NN umgerechnet
+  (`heightsFromPressureAltitude` in `src/diagnose/track.js`). Geht auch mit
+  einer wieder geladenen Ergebnisdatei, solange das Serverarchiv reicht. Es
+  gehört zum angezeigten Ergebnis: nach geänderten Eingaben erscheint der
+  Hinweis „zeigt den vorigen Lauf“.
 - **Maussync:** Gemeinsame Größe ist der Index in den GPS-Track (Modellspur-
   Punkt i = GPS-Punkt i). Maus über GPS-Track oder Modellspur (Trefferradius
   20 px, Antippen am Handy) bzw. über einem Diagramm setzt den Zeitschieber;
   Karte, Readout und die übrigen Diagramme (senkrechte Linie + Tooltip) ziehen
-  mit. Die Position bleibt stehen, wenn die Maus die Spur verlässt.
+  mit, ebenso ein offenes GRAMET in beide Richtungen (`src/cursorsync.js`).
+  Die Position bleibt stehen, wenn die Maus die Spur verlässt.
 - **Ansicht:** Bedienfeld am Desktop per Ziehgriff am linken Rand oder
   ⇔-Knopf verbreiterbar (340 px bis 1100 px). Die Diagramme wachsen mit
   (`aspect-ratio`, gedeckelt auf 38 vh). Einheiten für Höhe (m/ft),
@@ -501,7 +513,7 @@ nur die Liste der direkt von unpkg geladenen Bibliotheken (`CDN`).
 | `diagnose/index.html`, `src/diagnose/` | Hindcast-Seite: `app.js` (UI), `track.js` (GPX, Start/Landung, Kennzahlen; ohne DOM), `archive.js` (Archivtiefe live), `pressurefield.js` (Vergleichswind auf Druckflächen, öffentliche Open-Meteo-API), `export.js` (GeoJSON/GPX/KML + Re-Import, ohne DOM) |
 | `css/diagnose.css` | Hindcast-Unterschiede zu `css/style.css` (Petrol, Tabelle, Legende) |
 | `src/view3d.js` | 3D-Ansicht (CesiumJS lazy; Re:Earth / Ion / flat; Esri / OSM) |
-| `src/gramet.js` | GRAMET-Querschnitt entlang der aktiven Trajektorie (lazy, Web Component aus `meteokit/gramet`), Dock-Anordnung |
+| `src/gramet.js` | GRAMET-Querschnitt entlang der aktiven Trajektorie bzw. der gefahrenen Strecke im Hindcast (lazy, Web Component aus `meteokit/gramet`), Dock-Anordnung |
 | `src/cockpitMap.js` | cockpit-Panel ohne Karte (`?nomap=1`): veröffentlicht Läufe, GPX-Tracks und Cursor an die cockpit-Karte (`meteokit/layers`) |
 | `src/cockpitWindows.js` | Panelseite der cockpit-Fenster (`?windows=1`): Läufe, Auswahl und Cursor an `fenster.html` |
 | `fenster.html`, `src/fenster.js` | GRAMET, Trajektorienverlauf bzw. 3D-Ansicht als eigenes cockpit-Fenster, ohne Rechnung; Cesium nur für 3D |

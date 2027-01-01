@@ -58,6 +58,9 @@ body.diag {
    --panel-w gesetzt. Die Diagramme wachsen mit der Breite mit (aspect-ratio). */
 @media (min-width: 701px) and (min-height: 501px) {
   .diag #panel { width: var(--panel-w, 400px); }
+  /* GRAMET links neben dem Bedienfeld, auch wenn das breiter gezogen ist; bei
+     sehr breitem Feld bleibt ihm trotzdem eine brauchbare Mindestbreite. */
+  .diag #gramet { right: max(10px, min(calc(var(--panel-w, 400px) + 30px), calc(100% - 480px))); }
 }
 #panelresize {
   position: absolute;
@@ -135,11 +138,15 @@ body.diag.resizing #map { pointer-events: none; }
 .diag #run:disabled { background: var(--wh-text-3, #9c9b95); }
 .diag #run.running { background: #8a2b22; }
 .diag #progressbar { background: var(--diag-accent); }
-.diag #download {
+.diag #download, .diag #grametbtn {
   color: var(--diag-accent);
   border-color: var(--diag-accent);
 }
-.diag #download:hover { background: var(--diag-accent-soft); }
+.diag #download:hover, .diag #grametbtn:hover:not(:disabled) { background: var(--diag-accent-soft); }
+.diag #grametbtn:disabled { color: var(--wh-text-3, #9c9b95); border-color: currentColor; }
+#grametrow { display: flex; gap: 8px; align-items: center; }
+#grametrow select { flex: 1; min-width: 0; }
+.diag #grametbtn { flex: 1; width: auto; margin: 0; }
 .diag a { color: var(--diag-accent); }
 .diag #method { margin-top: 12px; }
 .diag #method summary { cursor: pointer; font-weight: 600; padding: 2px 0; }

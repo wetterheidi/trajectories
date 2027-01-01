@@ -166,6 +166,32 @@ export function pressureAtPressureAltitude(zPa) {
 }
 
 /**
+ * Druckhöhen (m) in Höhen über NN umrechnen, mit dem Modelldruck aus dem
+ * GRAMET-Gitter (meteokit: Spalten bei `grid.pos`, je `grid.nk` Level von
+ * unten, `z` in m über Grund, `p` in Pa). Je Spalte die Höhe der Druckfläche
+ * (linear in ln p; unter dem untersten Level mit dessen Gradient weiter),
+ * zwischen den Spalten linear in der Zeit. `pos`/`zPa`: je Trackpunkt,
+ * `pos` aufsteigend. Ohne Druckdaten NaN (Lücke in der Linie).
+ */
+export function heightsFromPressureAltitude(grid, pos, zPa) {
+  const { nk, z, p, elevation } = grid, n = grid.pos.length;
+  const inColumn = (i, lnP) => {
+    const at = (k) => Math.log(p[i * nk + k]);
+    let k = 1;
+    while (k < nk - 1 && at(k) > lnP) k++;
+    const a = at(k - 1), f = (a - lnP) / (a - at(k));
+    return elevation[i] + z[i * nk + k - 1] + f * (z[i * nk + k] - z[i * nk + k - 1]);
+  };
+  let i = 0;
+  return zPa.map((h, j) => {
+    while (i < n - 2 && grid.pos[i + 1] < pos[j]) i++;
+    const lnP = Math.log(100 * pressureAtPressureAltitude(h));
+    const f = Math.max(0, Math.min(1, (pos[j] - grid.pos[i]) / (grid.pos[i + 1] - grid.pos[i])));
+    return (1 - f) * inColumn(i, lnP) + f * inColumn(i + 1, lnP);
+  });
+}
+
+/**
  * Sehen die Höhen nach Druckhöhe aus ADS-B/Mode S aus? Merkmal: fast alle
  * Höhensprünge zwischen aufeinanderfolgenden Punkten sind Vielfache von
  * 25 ft (auch nach Rundung auf 0,1 oder 1 m). Bei GPS-Höhen passiert das
